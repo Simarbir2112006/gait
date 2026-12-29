@@ -476,7 +476,7 @@ def report(data, period, notes=()):
     out += ["", "YOUR RECOMMENDATIONS"]
     findings = diagnose(m) if status in ("Sufficient", "Partial") else []
     for number, (strength, title, evidence, advice) in enumerate(findings, 1):
-        out += ["", f"{number}. {title} ({strength} signal)"]
+        out += [""] + wrap(f"{number}. {title} ({strength} signal)")
         out += wrap("Evidence: " + evidence, "   ") + wrap("Try: " + advice, "   ")
     if not findings:
         if status == "Insufficient":
