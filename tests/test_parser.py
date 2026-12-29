@@ -2,6 +2,7 @@ import json
 import os
 import tempfile
 import unittest
+from datetime import timedelta
 from unittest import mock
 
 import gait
@@ -36,6 +37,17 @@ class Parsing(unittest.TestCase):
         record["requestId"] = "other"
         t.lines.append(json.dumps(record))
         self.assertEqual(measured(t)["requests"], 2)
+
+    def test_snapshots_without_request_id_count_once(self):
+        t = Thread()
+        for _ in range(3):
+            t.add("assistant", sessionId="s", message={"id": "m", "usage": {
+                "input_tokens": 100, "output_tokens": 5}})
+        self.assertEqual((measured(t)["requests"], measured(t)["tokens"][0]), (1, 100))
+
+    def test_request_straddling_the_window_start_is_not_counted_twice(self):
+        t = Thread(at=START - timedelta(seconds=2)).request(id="m").request(id="m")
+        self.assertEqual(measured(t)["requests"], 0)
 
     def test_subagents_and_parent_summary_not_double_counted(self):
         main = Thread("s1").call("Agent", {"prompt": "x"})
@@ -93,6 +105,14 @@ class Parsing(unittest.TestCase):
                          "Unsupported transcript format")
 
 
+class Reading(unittest.TestCase):
+    def test_read_error_mid_file_is_counted_not_fatal(self):
+        handle = mock.Mock()
+        handle.readline.side_effect = ["a\n", OSError("locked")]
+        stats = gait.new_stats()
+        self.assertEqual((list(gait._lines(handle, stats)), stats["unreadable"]), (["a\n"], 1))
+
+
 class Discovery(unittest.TestCase):
     def test_precedence_and_defaults(self):
         env = {"CLAUDE_CONFIG_DIR": "one,two"}
@@ -109,11 +129,11 @@ class Discovery(unittest.TestCase):
             for name in keep + skip:
                 path = os.path.join(tmp, "projects", *name.split("/"))
                 os.makedirs(os.path.dirname(path), exist_ok=True)
-                with open(path, "w") as handle:
-                    handle.write("{}\n")
+                with open(path, "w", encoding="utf-8") as handle:
+                    handle.write("\ufeff{}\n")
             sources = []
             for number, sub, session, lines in gait.file_sources([tmp], START, gait.new_stats()):
-                sources.append((sub, session, len(list(lines))))
+                sources.append((sub, session, len([x for x in lines if x == "{}\n"])))
         self.assertEqual(sorted(sources), [(False, ("p", "s1"), 1), (True, ("p", "s1"), 1),
                                            (True, ("p", "s1"), 1)])
 

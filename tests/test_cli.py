@@ -30,8 +30,15 @@ class Cli(unittest.TestCase):
                     ["2026-01-08:2026-01-14", "2026-01-01:2026-01-07"]):
             self.assertEqual(run("--periods", *bad)[0], 2)
 
+    def test_periods_reject_other_date_options(self):
+        periods = ["--periods", "2026-01-01:2026-01-07", "2026-01-08:2026-01-14"]
+        for extra in (["--days", "3"], ["--compare"], ["--until", "2026-02-01"]):
+            code, text = run(*periods, *extra)
+            self.assertEqual(code, 2)
+            self.assertIn("cannot be combined", text)
+
     def test_bad_numbers(self):
-        for argv in (["--days", "0"], ["--days", "x"], ["--until", "9999-12-31"]):
+        for argv in (["--days", "0"], ["--days", "x"], ["--until", "5000-01-01"]):
             self.assertEqual(run(*argv)[0], 2)
 
 

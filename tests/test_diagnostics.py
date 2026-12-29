@@ -93,6 +93,25 @@ class Rules(unittest.TestCase):
         self.assertEqual(measured(t)["retries"], 0)
         self.assertNotIn(RETRY, titles(t))
 
+    def test_failing_edits_count_as_retries(self):
+        t = work(Thread())
+        for _ in range(5):
+            t.call("Edit", {"file_path": "f"}, error=True)
+        self.assertEqual(measured(t)["retries"], 4)
+
+    def test_successful_command_between_failures_is_not_a_retry(self):
+        t = work(Thread())
+        for _ in range(5):
+            t.call("Bash", {"command": "test"}, error=True)
+            t.call("Bash", {"command": "install"})
+        self.assertEqual(measured(t)["retries"], 0)
+
+    def test_rare_failures_in_a_long_history_do_not_fire(self):
+        t = work(Thread(), 2000)
+        for _ in range(8):
+            t.call("Bash", {"command": "x"}, error=True)
+        self.assertNotIn(RETRY, titles(t))
+
     def test_large_responses(self):
         t = work(Thread())
         for i in range(6):

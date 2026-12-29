@@ -33,8 +33,7 @@ Total input = `input_tokens` + `cache_creation_input_tokens` + `cache_read_input
 ## Duplicates
 
 One response is written as several records with the same ids; resumes and forks copy records.
-Requests are keyed by `(message.id, requestId)` (without a request id: message id, session id and
-timestamp), keeping the copy with the largest usage and preferring the main session. Tool calls
+Requests are keyed by `(message.id, requestId)` (without a request id: message id, session id), keeping the copy with the largest usage and preferring the main session. Tool calls
 and results are keyed by their own id across all files. A parent's subagent summary
 (`toolUseResult` totals) is never read, so it is not counted twice.
 

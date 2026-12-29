@@ -12,6 +12,7 @@ import hashlib
 import json
 import os
 import shutil
+import stat
 import statistics
 import sys
 import textwrap
@@ -49,7 +50,7 @@ def config_dirs(explicit=None, env=None):
     if explicit:
         return list(explicit)
     if env.get("CLAUDE_CONFIG_DIR"):
-        return [p for p in env["CLAUDE_CONFIG_DIR"].split(",") if p.strip()]
+        return [p.strip() for p in env["CLAUDE_CONFIG_DIR"].split(",") if p.strip()]
     xdg = env.get("XDG_CONFIG_HOME") or os.path.join("~", ".config")
     return [os.path.join("~", ".claude"), os.path.join(xdg, "claude")]
 
@@ -83,14 +84,22 @@ def find_transcripts(dirs, stats):
                 yield path, os.path.relpath(path, root).split(os.sep)
 
 
+def _read(handle, stats):
+    try:
+        return handle.readline(MAX_LINE)
+    except OSError:
+        stats["unreadable"] += 1
+        return ""
+
+
 def _lines(handle, stats):
     while True:
-        line = handle.readline(MAX_LINE)
+        line = _read(handle, stats)
         if not line:
             return
         if len(line) >= MAX_LINE and not line.endswith("\n"):
             while line and not line.endswith("\n"):
-                line = handle.readline(MAX_LINE)
+                line = _read(handle, stats)
             stats["oversized"] += 1
             continue
         yield line
@@ -105,18 +114,19 @@ def file_sources(dirs, start, stats):
         else:
             session = tuple(parts[:-1]) + (parts[-1][:-len(".jsonl")],)
         try:
-            if os.path.getmtime(path) < start.timestamp():
+            info = os.stat(path)
+            if info.st_mtime < start.timestamp():
                 continue
-            handle = open(path, encoding="utf-8", errors="replace")
+            if not stat.S_ISREG(info.st_mode):  # opening a named pipe would hang
+                stats["unreadable"] += 1
+                continue
+            handle = open(path, encoding="utf-8-sig", errors="replace")
         except OSError:
             stats["unreadable"] += 1
             continue
         stats["files"] += 1
-        try:
-            with handle:
-                yield number, sub, session, _lines(handle, stats)
-        except OSError:
-            stats["unreadable"] += 1
+        with handle:
+            yield number, sub, session, _lines(handle, stats)
 
 
 # --- parsing -----------------------------------------------------------------
@@ -174,6 +184,7 @@ def parse(sources, start, end, stats):
     """Collect de-duplicated requests, tool calls and results dated in [start, end)."""
     requests, calls, results, compactions = {}, {}, {}, set()
     epochs = {}  # thread -> number of compactions seen so far
+    earlier = set()  # requests that began before this window
     for file_id, file_is_sub, session, lines in sources:
         for line in lines:
             if not line.strip():
@@ -208,7 +219,7 @@ def parse(sources, start, end, stats):
                         if inside:
                             compactions.add(mark)
                 continue
-            if not inside:
+            if stamp >= end:
                 continue
 
             message = _dict(record.get("message"))
@@ -221,13 +232,17 @@ def parse(sources, start, end, stats):
                 message_id = _text(message.get("id"))
                 if message_id:
                     request_id = _text(record.get("requestId"))
-                    key = (message_id, request_id) if request_id else (
-                        message_id, _text(record.get("sessionId")), stamp)
+                    key = (message_id, request_id or _text(record.get("sessionId")))
                 else:
                     key = _text(record.get("uuid")) or (thread, stats["records"])
+                if not inside:
+                    earlier.add(key)
+                    continue
                 usage = _usage(message.get("usage"))
                 seen = requests.get(key)
-                if seen is None:
+                if key in earlier:
+                    pass
+                elif seen is None:
                     requests[key] = {"usage": usage, "sub": sub, "thread": thread,
                                      "session": session}
                 else:  # streaming snapshot or copy: keep the fullest usage, prefer main
@@ -236,6 +251,8 @@ def parse(sources, start, end, stats):
                     if seen["sub"] and not sub:
                         seen.update(sub=False, thread=thread, session=session)
 
+            if not inside:
+                continue
             for block in blocks:
                 if block.get("type") == "tool_use":
                     call_id = _text(block.get("id"))
@@ -283,12 +300,6 @@ def measure(data):
             seen[thread] = {}
         known = seen.setdefault(thread, {})
         bad = failing.setdefault(thread, set())
-        if kind == "edit":  # the edited file, and any search, may now differ
-            for old, (_, path) in list(known.items()):
-                if path is None or path == call["path"]:
-                    del known[old]
-            bad.clear()
-
         if kind in ("read", "search"):
             reads += 1
         agent_calls += kind == "agent"
@@ -311,6 +322,13 @@ def measure(data):
             continue
         run[thread] = 0
         bad.discard(signature)
+        if kind == "shell":
+            bad.clear()
+        if kind == "edit":  # the edited file, and any search, may now differ
+            for old, (_, path) in list(known.items()):
+                if path is None or path == call["path"]:
+                    del known[old]
+            bad.clear()
         if kind in ("read", "search"):
             previous = known.get(signature)
             repeats += previous is not None and previous[0] == digest
@@ -349,7 +367,7 @@ def quality(m, stats):
     """Return (label, warnings)."""
     warnings = []
     for count, text in ((stats["unreadable"], "files or folders could not be read"),
-                        (stats["malformed"], "lines were malformed or cut off"),
+                        (stats["malformed"], "lines in the files read were malformed or cut off"),
                         (stats["oversized"], "oversized lines were skipped"),
                         (stats["unsupported"], "records had an unrecognised type"),
                         (stats["undated"], "records had no usable timestamp"),
@@ -392,13 +410,18 @@ def diagnose(m):
             "same agent had already seen.",
             "Name the relevant files and give a narrower task, so there is less to rediscover.")
 
-    if m["responses"] >= 30 and (m["retries"] >= 3 or m["streaks"] >= 3):
+    retry_rate = rate(m["retries"], m["responses"])
+    streak_rate = rate(m["streaks"], m["responses"])
+    retrying = m["retries"] >= 3 and retry_rate >= 1
+    streaking = m["streaks"] >= 3 and streak_rate >= 0.5
+    if m["responses"] >= 30 and (retrying or streaking):
         parts = []
         if m["retries"]:
             parts.append(f"{m['retries']:,} failed call(s) repeated an earlier failure unchanged.")
         if m["streaks"]:
             parts.append(f"{m['streaks']:,} run(s) had 3 or more failures in a row.")
-        add(max(m["retries"], m["streaks"]) / 3, "Break retry loops", " ".join(parts),
+        add(max(retry_rate if retrying else 0, streak_rate / 0.5 if streaking else 0),
+            "Break retry loops", " ".join(parts),
             "When the same failure comes back, pause and set one narrow debugging goal "
             "before continuing.")
 
@@ -411,7 +434,8 @@ def diagnose(m):
             "file you need.")
 
     overlap = rate(m["shared_reads"], m["sub_reads"])
-    big_returns = m["agent_calls"] >= 5 and m["big_returns"] >= 3
+    return_rate = rate(m["big_returns"], m["agent_calls"])
+    big_returns = m["agent_calls"] >= 5 and m["big_returns"] >= 3 and return_rate >= 20
     heavy_overlap = m["shared_reads"] >= 10 and overlap >= 30
     if big_returns or heavy_overlap:
         parts = []
@@ -421,7 +445,7 @@ def diagnose(m):
         if heavy_overlap:
             parts.append(f"{m['shared_reads']:,} subagent reads ({overlap:.0f}%) repeated "
                          "another agent's read in the same session.")
-        add(max(m["big_returns"] / 3 if big_returns else 0,
+        add(max(return_rate / 20 if big_returns else 0,
                 overlap / 30 if heavy_overlap else 0),
             "Tighten subagent tasks", " ".join(parts),
             "Give each subagent a narrow job and ask for short findings, not raw output. "
@@ -586,13 +610,16 @@ def demo_sources(end):
 
 class QuietParser(argparse.ArgumentParser):
     def error(self, message):  # argparse would echo raw arguments, which may hold paths
+        self.fail("invalid arguments")
+
+    def fail(self, fixed_reason):
         self.print_usage(sys.stderr)
-        self.exit(2, "gait: invalid arguments. Run with --help to see the options.\n")
+        self.exit(2, f"gait: {fixed_reason}. Run with --help to see the options.\n")
 
 
 def _day(text):
     day = date.fromisoformat(text)
-    if not 2000 <= day.year <= 9000:
+    if not 2000 <= day.year <= 2999:
         raise ValueError("year out of range")
     return day
 
@@ -622,7 +649,7 @@ def arguments(argv):
         description="A local, private checkup of your Claude Code habits.",
         epilog="Exit codes: 0 report shown, 1 no transcripts found, 2 bad arguments, "
                "3 unexpected error.")
-    parser.add_argument("--days", type=_days, default=7, help="length of the period (default 7)")
+    parser.add_argument("--days", type=_days, help="length of the period (default 7)")
     parser.add_argument("--until", type=_day, metavar="YYYY-MM-DD",
                         help="last day of the period (default: now)")
     parser.add_argument("--compare", action="store_true",
@@ -635,8 +662,12 @@ def arguments(argv):
     parser.add_argument("--demo", action="store_true", help="use made-up data, read no files")
     parser.add_argument("--version", action="version", version=f"gait {__version__}")
     args = parser.parse_args(argv)
-    if args.periods and args.periods[0][1] > args.periods[1][0]:
-        parser.error("overlap")
+    if args.periods:
+        if args.compare or args.until or args.days is not None:
+            parser.fail("--periods cannot be combined with --days, --until or --compare")
+        if args.periods[0][1] > args.periods[1][0]:
+            parser.fail("periods must be given earlier first and must not overlap")
+    args.days = args.days or 7
     return args
 
 

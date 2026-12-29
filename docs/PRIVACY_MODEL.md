@@ -11,6 +11,9 @@
 | No escape from the scan folder | Links and junctions are skipped | Junction (Windows) or symlinks |
 | Nothing is kept | Hashes and text live in memory only | No write calls |
 
+If `--config-dir` or `CLAUDE_CONFIG_DIR` points at a network share, the operating system
+reads it over the network. Gait itself opens no connections.
+
 Limits of the evidence: tests show the absence of these behaviours on the inputs tried, not for
 all inputs. The audit hook sees Python-level events. Counts themselves (sessions, tokens) reveal
 how much you work, so share the report only if you are happy with that. Python itself may write
