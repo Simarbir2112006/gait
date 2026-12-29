@@ -91,7 +91,7 @@ The report contains fixed text and numbers only. These points are covered by tes
 ## Platforms
 
 Automated tests run on Windows, Linux and macOS with Python 3.11 and 3.14 (GitHub Actions).
-It has been run on real session history on Windows only. WSL has not been tested.
+WSL (Ubuntu) passes the tests. It has been run on real session history on Windows only.
 
 ## Development
 
