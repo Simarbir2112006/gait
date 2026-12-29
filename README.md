@@ -34,23 +34,37 @@ happened, how often, which session was worst, and what to try instead.
 
 ## Quick start
 
-You need [Python 3.11+](https://www.python.org/downloads/). Nothing else.
+**With [uv](https://docs.astral.sh/uv/)**, there is nothing to install:
 
 ```bash
-git clone https://github.com/Simarbir2112006/gait
-cd gait
-python gait.py --demo      # made-up data, reads none of your files
-python gait.py             # your last 7 days
+uvx --from git+https://github.com/Simarbir2112006/gait gait-checkup --demo
 ```
 
-On macOS and Linux the command is usually `python3`.
+**Without uv**, download the one file. You need [Python 3.11+](https://www.python.org/downloads/).
+
+```bash
+curl -O https://raw.githubusercontent.com/Simarbir2112006/gait/main/gait.py
+python gait.py --demo
+```
+
+In Windows PowerShell, type `curl.exe` instead of `curl`. On macOS and Linux, Python is usually
+`python3`.
+
+`--demo` uses made-up data and reads none of your files. Leave it off to check your own last 7
+days.
 
 <details>
-<summary><b>Install it as a command instead</b></summary>
+<summary><b>Install it as a command, or clone it</b></summary>
 
 ```bash
 pipx install git+https://github.com/Simarbir2112006/gait
 gait-checkup --compare
+```
+
+```bash
+git clone https://github.com/Simarbir2112006/gait
+cd gait
+python gait.py --demo
 ```
 
 </details>
