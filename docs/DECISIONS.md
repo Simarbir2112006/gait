@@ -12,4 +12,7 @@
 | Failures only from `is_error` | Matching the word "error" gives false positives |
 | No strong/moderate labels; fixed rule order | Ratios to guessed thresholds did not rank anything meaningfully |
 | Context threshold 300K | 150K is normal on 1M-window models |
+| `--codex` flag, one tool per report | Token meanings and context sizes differ, so mixing them would mislead |
+| Compressed Codex sessions need Python 3.14 | The standard library has no zstd before that, and Gait takes no dependencies |
+| Docker is optional and built locally | Networking can be off; nobody needs it to use Gait |
 | Session start time in findings | Lets the user check a finding; no names or paths |

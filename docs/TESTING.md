@@ -4,7 +4,7 @@
 python -m unittest discover -s tests
 ```
 
-All fixtures are fabricated in `tests/synth.py`; no real transcripts are used by tests. CI runs
+All fixtures are fabricated in `tests/synth.py` and `tests/test_codex.py`; no real transcripts are used by tests. CI runs
 on Windows, Ubuntu and macOS with Python 3.11 and 3.14.
 
 Manual check on real history (2026-12-30, Windows): this showed newer record types that the
@@ -13,6 +13,9 @@ parser now recognises.
 Token cross-check (same day): all four totals matched ccusage 20.1.4 exactly over 28 complete
 days. To repeat it, compare `gait.py --days N --until DATE` with `ccusage claude daily --since
 --until` over the same days.
+
+Codex (2026-12-30): token totals matched ccusage 20.1.4 exactly on 200 made-up requests. About
+14,900 randomly damaged made-up files caused no crash or leak. No real Codex history was used.
 
 Performance, synthetic data, measured 2026-12-30 on one Windows laptop (baseline memory 18 MB):
 

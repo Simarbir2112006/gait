@@ -24,3 +24,25 @@ jobs:
       - run: python gait.py --demo
       - run: python -m pip install .
       - run: gait-checkup --version
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - run: docker build -t gait .
+      - run: docker run --rm --network none --read-only --cap-drop ALL gait --demo
+      - run: docker run --rm --network none -v "$PWD:/src:ro" -w /src --entrypoint python gait -m unittest discover -s tests
+      - name: private folders are readable with --user, as the README says
+        run: |
+          mkdir -m 700 -p "$RUNNER_TEMP/p/x"
+          PYTHONPATH=. python3 - "$RUNNER_TEMP/p/x/s.jsonl" <<'PY'
+          import sys
+          from datetime import datetime, timedelta, timezone
+          from tests.synth import Thread
+          t = Thread("s", at=datetime.now(timezone.utc) - timedelta(hours=1))
+          for _ in range(60): t.call("Read", {"file_path": "a"})
+          open(sys.argv[1], "w").write("\n".join(t.lines))
+          PY
+          chmod 700 "$RUNNER_TEMP/p"
+          docker run --rm --network none --user "$(id -u):$(id -g)" -v "$RUNNER_TEMP/p:/data/projects:ro" gait | grep "Data coverage: Sufficient"

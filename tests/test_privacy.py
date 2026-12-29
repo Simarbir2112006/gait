@@ -11,6 +11,7 @@ from unittest import mock
 
 import gait
 from tests.synth import Thread
+from tests.test_codex import Rollout
 
 SECRETS = ["sk-ant-FAKEKEY123", "hunter2-FAKEPASS", "def proprietary_algorithm",
            "fake_user_jdoe", "ProjectNightjar", "C:\\Users\\fake_user_jdoe\\secret.env",
@@ -68,6 +69,20 @@ def plant(root):
             handle.write("\n".join(thread.lines) + "\n")
 
 
+def plant_codex(root):
+    os.makedirs(os.path.join(root, "sessions"))
+    rollout = Rollout(BLOB, at=datetime.now(timezone.utc) - timedelta(days=1), cwd=BLOB,
+                      source={"subagent": BLOB})
+    for i in range(60):
+        rollout.tokens(new=1000 + i).call(SECRETS[11] if i % 5 == 0 else "shell_command",
+                                          {"command": BLOB, "workdir": BLOB},
+                                          "Exit code: 2\nOutput:\n" + BLOB * 100)
+        rollout.step(BLOB, code=1, output=BLOB, look=i % 2 == 0)
+    rollout.add(BLOB, x=BLOB).add("event_msg", type=BLOB, item=BLOB)
+    with open(os.path.join(root, "sessions", "rollout-FAKE.jsonl"), "w", encoding="utf-8") as handle:
+        handle.write("\n".join(rollout.lines + [BLOB]) + "\n")
+
+
 def snapshot(root):
     state = {}
     for folder, _, files in os.walk(root):
@@ -89,11 +104,14 @@ class Privacy(unittest.TestCase):
         global watching
         with tempfile.TemporaryDirectory() as tmp:
             plant(tmp)
+            plant_codex(tmp)
             before = snapshot(tmp)
             forbidden.clear()
             watching = True
             try:
                 outputs = [run("--config-dir", tmp), run("--config-dir", tmp, "--compare"),
+                           run("--config-dir", tmp, "--codex"),
+                           run("--config-dir", tmp, "--codex", "--compare"),
                            run("--demo"), run("--demo", "--compare")]
             finally:
                 watching = False
@@ -103,7 +121,8 @@ class Privacy(unittest.TestCase):
             self.assertEqual(code, 0)
             self.assert_clean(text)
         self.assertIn("Recorded tool calls", outputs[0][1])
-        self.assertIn("1. ", outputs[0][1])
+        for report in (outputs[0][1], outputs[2][1]):
+            self.assertIn("1. ", report)
 
     def test_audit_hook_really_detects_a_write(self):
         global watching

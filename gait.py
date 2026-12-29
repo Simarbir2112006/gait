@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Gait: a local, read-only checkup of your AI coding habits.
+"""Gait: a local, read-only checkup of your Claude Code or Codex habits.
 
 By Simarbir Singh Sandhu. MIT licence.
 
@@ -22,7 +22,12 @@ import textwrap
 from collections import Counter
 from datetime import date, datetime, time, timedelta, timezone
 
-__version__ = "1.1.1"
+try:
+    from compression import zstd  # Python 3.14+; Codex compresses older sessions
+except ImportError:
+    zstd = None
+
+__version__ = "1.2.0"
 
 # Thresholds are starting hypotheses, not validated facts. See docs/DIAGNOSTIC_METHODOLOGY.md.
 LARGE_CONTEXT = 300_000      # input tokens per request; 1M-window models compact near 400K
@@ -49,6 +54,14 @@ CD_FIRST = re.compile(r"""cd\s+("[^"]*"|'[^']*'|\S+)\s*&&\s*""")  # "cd somewher
 NOT_RUN = ("The user doesn't want to proceed", "<tool_use_error>Cancelled",
            "<tool_use_error>Sibling tool call errored")
 SPILLED = "<persisted-output>"  # output too big to show: saved to a file, preview returned
+# Codex: record types that carry nothing Gait counts, and tools that run or poll a script
+CODEX_QUIET = {"world_state", "retained_context", "security_risk_score", "realtime_item",
+               "dynamic_tools_updated", "inter_agent_communication",
+               "inter_agent_communication_metadata"}
+CODEX_SHELLS = {"shell", "shell_command", "exec_command", "local_shell"}
+CODEX_SCRIPTS = {"exec", "wait", "write_stdin"}
+CODEX_LOOKING = LOOKING | {"nl", "get-content", "get-childitem", "select-string"}
+EXIT_CODE = re.compile(r"(?:Exit code:|Process exited with code) (-?\d+)")
 TOKEN_FIELDS = ("input_tokens", "cache_creation_input_tokens",
                 "cache_read_input_tokens", "output_tokens")
 
@@ -66,20 +79,35 @@ def config_dirs(explicit=None, env=None):
     return [os.path.join("~", ".claude"), os.path.join(xdg, "claude")]
 
 
+def codex_dirs(explicit=None, env=None):
+    """--config-dir beats CODEX_HOME beats ~/.codex."""
+    env = os.environ if env is None else env
+    return list(explicit or [env.get("CODEX_HOME") or os.path.join("~", ".codex")])
+
+
 def _is_link(path, real_parent):
     """True for symlinks and Windows junctions, which os.walk would otherwise follow."""
     expected = os.path.join(real_parent, os.path.basename(path))
     return os.path.normcase(os.path.realpath(path)) != os.path.normcase(expected)
 
 
-def find_transcripts(dirs, stats):
-    """Yield (path, project_relative_parts) for every transcript under <dir>/projects."""
-    seen = set()
-    for base in dirs:
-        base = os.path.expanduser(base)
+def _roots(dirs, codex):
+    for base in map(os.path.expanduser, dirs):
+        if codex:
+            yield os.path.join(base, "sessions")
+            yield os.path.join(base, "archived_sessions")
+            continue
         nested = os.path.join(base, "projects")
-        if os.path.basename(os.path.normpath(base)) != "projects" or os.path.isdir(nested):
-            base = nested  # --config-dir may also name the projects folder itself
+        named = os.path.basename(os.path.normpath(base)) == "projects"
+        # --config-dir may also name the projects folder itself
+        yield base if named and not os.path.isdir(nested) else nested
+
+
+def find_transcripts(dirs, stats, codex=False):
+    """Yield (path, relative_parts) for every transcript in the tool's session folders."""
+    suffixes = (".jsonl", ".jsonl.zst") if codex else (".jsonl",)
+    seen = set()
+    for base in _roots(dirs, codex):
         root = os.path.realpath(base)
         if root in seen or not os.path.isdir(root):
             continue
@@ -93,7 +121,8 @@ def find_transcripts(dirs, stats):
                                 and not _is_link(os.path.join(folder, d), folder))
             for name in sorted(files):
                 path = os.path.join(folder, name)
-                if (not name.endswith(".jsonl") or name == "journal.jsonl"
+                if (not name.endswith(suffixes) or name == "journal.jsonl"
+                        or name.removesuffix(".zst") in files and name.endswith(".zst")
                         or ".orphaned-" in name or _is_link(path, folder)):
                     continue
                 yield path, os.path.relpath(path, root).split(os.sep)
@@ -102,7 +131,7 @@ def find_transcripts(dirs, stats):
 def _read(handle, stats):
     try:
         return handle.readline(MAX_LINE)
-    except OSError:
+    except (OSError, EOFError, *([zstd.ZstdError] if zstd else [])):
         stats["unreadable"] += 1
         return ""
 
@@ -120,9 +149,9 @@ def _lines(handle, stats):
         yield line
 
 
-def file_sources(dirs, start, stats):
+def file_sources(dirs, start, stats, codex=False):
     """Yield (file_id, is_subagent, session_id, lines) for files touched since `start`."""
-    for number, (path, parts) in enumerate(find_transcripts(dirs, stats)):
+    for number, (path, parts) in enumerate(find_transcripts(dirs, stats, codex)):
         sub = "subagents" in parts or parts[-1].startswith("agent-")
         if "subagents" in parts:
             session = tuple(parts[:parts.index("subagents")])
@@ -135,7 +164,12 @@ def file_sources(dirs, start, stats):
             if not stat.S_ISREG(info.st_mode):  # opening a named pipe would hang
                 stats["unreadable"] += 1
                 continue
-            handle = open(path, encoding="utf-8-sig", errors="replace")
+            packed = path.endswith(".zst")
+            if packed and not zstd:
+                stats["compressed"] += 1
+                continue
+            opener = zstd.open if packed else open
+            handle = opener(path, "rt", encoding="utf-8-sig", errors="replace")
         except OSError:
             stats["unreadable"] += 1
             continue
@@ -192,7 +226,22 @@ def _result_text(content):
 
 def new_stats():
     return dict.fromkeys(("files", "records", "recognised", "malformed", "unsupported",
-                          "unreadable", "oversized", "undated"), 0)
+                          "unreadable", "oversized", "undated", "compressed"), 0)
+
+
+def _records(lines, stats):
+    for line in lines:
+        if not line.strip():
+            continue
+        stats["records"] += 1
+        try:
+            record = json.loads(line)
+        except (ValueError, RecursionError):
+            record = None
+        if isinstance(record, dict):
+            yield record
+        else:
+            stats["malformed"] += 1
 
 
 def parse(sources, start, end, stats):
@@ -202,17 +251,7 @@ def parse(sources, start, end, stats):
     earlier = set()  # requests that began before this window
     started = {}  # session -> first time seen in this window
     for file_id, file_is_sub, session, lines in sources:
-        for line in lines:
-            if not line.strip():
-                continue
-            stats["records"] += 1
-            try:
-                record = json.loads(line)
-            except (ValueError, RecursionError):
-                record = None
-            if not isinstance(record, dict):
-                stats["malformed"] += 1
-                continue
+        for record in _records(lines, stats):
             kind = _text(record.get("type"))
             if kind not in ("user", "assistant", "system"):
                 if kind not in QUIET_TYPES:
@@ -298,6 +337,183 @@ def parse(sources, start, end, stats):
             "started": started, "stats": stats}
 
 
+def _codex_usage(raw):
+    """Codex counts cached input inside input_tokens; split it the way Gait reports it."""
+    raw = _dict(raw)
+    total, output = _count(raw.get("input_tokens")), _count(raw.get("output_tokens"))
+    if total is None or output is None or not total + output:
+        return None
+    cached = _count(raw.get("cached_input_tokens")) or 0
+    written = _count(raw.get("cache_write_input_tokens")) or 0
+    return max(total - cached - written, 0), written, cached, output
+
+
+def _codex_command(value):
+    """The script text from either a plain string or [shell, "-lc", script]."""
+    if not isinstance(value, list):
+        return _text(value)
+    parts = [_text(part) for part in value]
+    return parts[-1] if len(parts) > 2 and parts[-2].startswith("-") else " ".join(parts)
+
+
+def _codex_looking(command):
+    action = CD_FIRST.sub("", command.strip(), count=1)
+    first = (action.split(None, 1)[:1] or [""])[0].lower()
+    return (first in CODEX_LOOKING or action.startswith("sed -n ")) and not any(
+        mark in action for mark in (">", ";", "&", "\n"))
+
+
+def _codex_call(item):
+    """Return (kind, what identifies the call) for a tool call the model made itself."""
+    name = _text(item.get("name"))
+    raw = item.get("input") if item.get("type") == "custom_tool_call" else item.get("arguments")
+    if item.get("type") == "local_shell_call":
+        name, args = "local_shell", _dict(item.get("action"))
+    elif name in CODEX_SHELLS:
+        try:
+            args = _dict(json.loads(_text(raw)))
+        except (ValueError, RecursionError):
+            args = {}
+    if name in CODEX_SHELLS:
+        command = _codex_command(args.get("command") or args.get("cmd"))
+        folder = _text(args.get("workdir") or args.get("working_directory"))
+        return "search" if _codex_looking(command) else "shell", [command, folder]
+    kind = ("edit" if name == "apply_patch" else "agent" if name == "spawn_agent"
+            else "script" if name in CODEX_SCRIPTS else "other")
+    return kind, [name, _text(raw)]
+
+
+def _codex_output(kind, content):
+    """Return the result tuple for text sent back to the model, or None if it never ran."""
+    text = _result_text(content)
+    head, mark, body = text.partition("Output:\n")  # the head holds timings, which vary
+    code = EXIT_CODE.search(head[:400]) if kind in ("search", "shell", "edit") else None
+    if not code and ("rejected by user" in text[:200] or "aborted by user" in text[:200]):
+        return None
+    error = (_failed(kind, int(code[1])) if code
+             else kind == "edit" and text.startswith("apply_patch verification failed"))
+    return error, len(text), _digest(body if mark else text), False
+
+
+def _failed(kind, code):
+    return code != 0 and not (kind == "search" and code == 1)  # 1 means "no match"
+
+
+def _codex_item(item):
+    """Return (kind, identity, result) for a step run inside a script, or None to skip it."""
+    kind, status = item.get("type"), item.get("status")
+    if status in ("declined", "in_progress"):
+        return None
+    if kind == "CommandExecution" and item.get("source") in (None, "agent",
+                                                              "unified_exec_startup"):
+        command, steps = _codex_command(item.get("command")), item.get("parsed_cmd")
+        looks = (all(_dict(step).get("type") in ("read", "list_files", "search")
+                     for step in steps)
+                 if isinstance(steps, list) and steps else _codex_looking(command))
+        kind, code = "search" if looks else "shell", item.get("exit_code")
+        identity = [command, _text(item.get("cwd"))]
+        error = _failed(kind, code) if isinstance(code, int) else status == "failed"
+        output = _text(item.get("aggregated_output"))
+    elif kind == "FileChange":
+        kind, identity, error, output = "edit", [], status == "failed", ""
+    elif kind == "McpToolCall":
+        kind, error, output = "other", status == "failed", ""
+        identity = [item.get("server"), item.get("tool"), item.get("arguments")]
+    else:
+        return None
+    # size None: the output went to the script, and only the script's own output to the model
+    return kind, identity, (error, None, _digest(output), False)
+
+
+def parse_codex(sources, start, end, stats):
+    """The same shape as parse(), from Codex rollout files. See docs/DATA_FORMAT.md."""
+    requests, calls, results, started = {}, {}, {}, {}
+    lineage = {}  # thread id -> the thread it was forked from, to spot copied history
+    for file_id, _, name, lines in sources:
+        own = session = name
+        sub = known = recorded = False
+        begins = epoch = 0
+        previous = last_key = None
+        for record in _records(lines, stats):
+            kind, payload = _text(record.get("type")), _dict(record.get("payload"))
+            if kind in CODEX_QUIET:
+                continue
+            if kind not in ("session_meta", "response_item", "event_msg", "compacted",
+                            "turn_context", "token_usage_record"):
+                stats["unsupported"] += 1
+                continue
+            stats["recognised"] += 1
+            if kind == "session_meta":
+                if known:  # a fork also carries its parent's header
+                    continue
+                known = True
+                own = _text(payload.get("id")) or name
+                parent = _text(payload.get("parent_thread_id"))
+                origin = _dict(payload.get("source"))
+                sub = bool(parent) or "subagent" in origin or "internal" in origin
+                session = (_text(payload.get("session_id")) or parent or own) if sub else own
+                forked = _text(payload.get("forked_from_id"))
+                lineage[own] = lineage.get(forked, forked) or own
+                begins = max(_count(payload.get(key)) or 0 for key in (
+                    "subagent_history_start_ordinal", "forked_from_ordinal_exclusive"))
+                continue
+            stamp = _when(record.get("timestamp"))
+            if stamp is None:
+                stats["undated"] += 1
+                continue
+            ordinal = _count(record.get("ordinal"))
+            if ordinal is not None and ordinal < begins:
+                continue  # inherited from the parent, not this thread's own work
+            if kind == "compacted":
+                epoch += 1
+                continue
+            inside = start <= stamp < end
+            if inside and (session not in started or stamp < started[session]):
+                started[session] = stamp
+            thread = (file_id, "", sub)
+
+            key = None
+            if kind == "token_usage_record":
+                usage = _codex_usage(payload.get("usage"))
+                key = _text(payload.get("response_id"))
+                if not recorded and last_key and requests.get(last_key, {}).get("usage") == usage:
+                    del requests[last_key]  # the older event described this same request
+                recorded = True
+            elif kind == "event_msg" and payload.get("type") == "token_count" and not recorded:
+                info = _dict(payload.get("info"))
+                usage = _codex_usage(info.get("last_token_usage"))
+                total = json.dumps(info.get("total_token_usage"), sort_keys=True)
+                if usage and total != previous:  # unchanged totals: a rate-limit update
+                    key = last_key = (lineage.get(own, own), total)
+                previous = total
+            if key and inside and key not in requests:
+                requests[key] = {"usage": usage, "sub": sub, "thread": thread,
+                                 "session": session}
+            if not inside:
+                continue
+
+            step = None
+            if kind == "event_msg" and payload.get("type") == "item_completed":
+                payload = _dict(payload.get("item"))
+                call_id, step = _text(payload.get("id")), _codex_item(payload)
+            elif kind == "response_item":
+                call_id, shape = _text(payload.get("call_id")), _text(payload.get("type"))
+                if shape in ("function_call", "custom_tool_call", "local_shell_call"):
+                    step = (*_codex_call(payload), None)
+                elif shape.endswith("call_output") and call_id in calls:
+                    results.setdefault(call_id, _codex_output(calls[call_id]["kind"],
+                                                              payload.get("output")))
+            if step and call_id and call_id not in calls:
+                calls[call_id] = {
+                    "kind": step[0], "signature": _digest(json.dumps(step[:2], sort_keys=True)),
+                    "path": None, "thread": thread, "session": session, "sub": sub,
+                    "epoch": epoch}
+                if step[2]:
+                    results[call_id] = step[2]
+    return {"requests": list(requests.values()), "calls": calls, "results": results,
+            "started": started, "stats": stats, "codex": True}
+
+
 # --- measuring ---------------------------------------------------------------
 
 def measure(data):
@@ -309,7 +525,7 @@ def measure(data):
                                         "shared_reads")}  # per session, to name the worst
     where["large_context"].update(r["session"] for r, size in context if size >= LARGE_CONTEXT)
 
-    reads = failed = responses = sub_reads = 0
+    reads = failed = responses = returned = sub_reads = 0
     seen = {}       # thread -> {signature: (result digest, path)} since last reset
     failing = {}    # thread -> signatures that failed and have not been changed since
     readers = {}    # (session, signature, digest) -> threads that read it
@@ -329,9 +545,12 @@ def measure(data):
         if result is None:
             continue
         error, size, digest, spilled = result
+        if size is not None:
+            returned += 1
+            where["big"][session] += kind != "agent" and (spilled or size >= LARGE_RESULT)
+        if kind == "script":  # Codex: whether its steps worked is recorded on the steps
+            continue
         responses += 1
-        if kind != "agent" and (spilled or size >= LARGE_RESULT):
-            where["big"][session] += 1
 
         if error:
             failed += 1
@@ -372,7 +591,8 @@ def measure(data):
         "median_context": int(statistics.median(s for _, s in context)) if context else 0,
         "large_context_sessions": sum(1 for n in where["large_context"].values() if n),
         "worst": worst,
-        "reads": reads, "failed": failed, "responses": responses, "sub_reads": sub_reads,
+        "reads": reads, "failed": failed, "responses": responses,
+        "returned": returned, "sub_reads": sub_reads,
         **{key: sum(counts.values()) for key, counts in where.items()},
     }
 
@@ -389,6 +609,8 @@ def quality(m, stats):
                         (stats["oversized"], "oversized lines were skipped"),
                         (stats["unsupported"], "records had an unrecognised type"),
                         (stats["undated"], "records had no usable timestamp"),
+                        (stats["compressed"], "compressed sessions were skipped. Run Gait with "
+                                              "Python 3.14 or newer to include them"),
                         (m["no_usage"], "requests had no usage data (not counted as zero)")):
         if count:
             warnings.append(f"{count:,} {text}.")
@@ -397,7 +619,7 @@ def quality(m, stats):
     if m["requests"] < MIN_REQUESTS:
         return "Insufficient", warnings
     lines = max(stats["records"], 1)
-    partial = (stats["unreadable"] or stats["oversized"]
+    partial = (stats["unreadable"] or stats["oversized"] or stats["compressed"]
                or (stats["malformed"] + stats["undated"]) / lines > 0.01
                or stats["unsupported"] / lines > 0.10
                or m["no_usage"] / m["requests"] > 0.05)
@@ -411,7 +633,7 @@ def quality(m, stats):
 RULES = (
     ("Break retry loops", ("responses", 30)),
     ("Review repeated investigation", ("reads", 30)),
-    ("Reduce large tool responses", ("responses", 30)),
+    ("Reduce large tool responses", ("returned", 30)),
     ("Tighten subagent tasks", ("sub_reads", 30)),
     ("Review context management", ("main_requests", 50)),
 )
@@ -446,7 +668,7 @@ def diagnose(m):
             "same agent had already seen." + _worst(m, "repeats"),
             "Name the relevant files and give a narrower task, so there is less to rediscover.")
 
-    per_100 = rate(m["big"], m["responses"])
+    per_100 = rate(m["big"], m["returned"])
     if m["big"] >= 5 and per_100 >= 3:
         found["Reduce large tool responses"] = (
             f"{m['big']:,} tool responses were over {LARGE_RESULT // 1000}K characters or too "
@@ -504,13 +726,15 @@ def footer():
             "No source code or identifiers included.", "",
             *wrap("Recorded tokens may not match what counts against your subscription "
                   "limits."), "",
-            *wrap("Independent tool. Not affiliated with Anthropic.")]
+            *wrap("Independent tool. Not affiliated with Anthropic or OpenAI.")]
 
 
 def report(data, period, notes=()):
     m = measure(data)
     status, warnings = quality(m, data["stats"])
-    out = HEADER + [f"Analysis period: {period}", f"Data coverage: {status}"]
+    codex = data.get("codex")
+    out = HEADER + ["Tool: Codex"] * bool(codex)
+    out += [f"Analysis period: {period}", f"Data coverage: {status}"]
     for warning in [*notes, *warnings]:
         out += wrap(warning, "  ")
     out += ["", "ACTIVITY",
@@ -521,7 +745,7 @@ def report(data, period, notes=()):
             "", "RECORDED TOKEN ACTIVITY"]
     if m["requests"] > m["no_usage"]:
         labels = ("New input", "Input written to cache", "Input reused from cache",
-                  "Output (may be undercounted)")
+                  "Output" if codex else "Output (may be undercounted)")
         out += [row(label, compact(n)) for label, n in zip(labels, m["tokens"])]
     else:
         out.append("No usage data recorded.")
@@ -542,8 +766,9 @@ def report(data, period, notes=()):
     missing = not_judged(m) if status in ("Sufficient", "Partial") else []
     if missing:
         out += [""] + wrap("Not enough data to check: " + ", ".join(missing) + ".")
-    out += [""] + wrap("Not assessed: instruction files, tool definitions, results from "
-                       "background subagents.")
+    out += [""] + wrap("Not assessed: instruction files, tool definitions, " + (
+        f"long context in models that hold under {LARGE_CONTEXT // 1000}K tokens." if codex
+        else "results from background subagents."))
     return "\n".join(out + footer())
 
 
@@ -554,7 +779,8 @@ def comparison(before, after, label_before, label_after, notes=()):
         m = measure(data)
         sides.append((m, *quality(m, data["stats"])))
     (a, status_a, warn_a), (b, status_b, warn_b) = sides
-    out = HEADER + [f"Before: {label_before} ({status_a})", f"After:  {label_after} ({status_b})"]
+    out = HEADER + ["Tool: Codex"] * bool(after.get("codex"))
+    out += [f"Before: {label_before} ({status_a})", f"After:  {label_after} ({status_b})"]
     for warning in [*notes, *(f"Before: {w}" for w in warn_a), *(f"After: {w}" for w in warn_b)]:
         out += wrap(warning, "  ")
     usable = all(s in ("Sufficient", "Partial") for s in (status_a, status_b))
@@ -582,7 +808,7 @@ def comparison(before, after, label_before, label_after, notes=()):
                 ("Repeat reads per 100 reads", "repeats", "reads", 30),
                 ("Failed calls per 100 responses", "failed", "responses", 30),
                 ("Unchanged retries per 100", "retries", "responses", 30),
-                ("Large responses per 100", "big", "responses", 30),
+                ("Large responses per 100", "big", "returned", 30),
                 ("Requests over 300K context %", "large_context", "main_requests", 50),
                 ("Subagent share of requests %", "sub_requests", "requests", MIN_REQUESTS)):
             out += pair(label, cell(a, part, whole, minimum), cell(b, part, whole, minimum))
@@ -678,7 +904,7 @@ def _days(text):
 def arguments(argv):
     parser = QuietParser(
         allow_abbrev=False,
-        description="A local, private checkup of your Claude Code habits.",
+        description="A local, private checkup of your Claude Code or Codex habits.",
         epilog="Exit codes: 0 report shown, 1 no transcripts found, 2 bad arguments, "
                "3 unexpected error.")
     parser.add_argument("--days", type=_days, help="length of the period (default 7)")
@@ -690,7 +916,9 @@ def arguments(argv):
                         help="compare two date ranges, earlier first, e.g. "
                              "2026-01-01:2026-01-07 2026-01-08:2026-01-14")
     parser.add_argument("--config-dir", action="append", metavar="DIR",
-                        help="Claude Code config directory (repeatable)")
+                        help="Claude Code or Codex config directory (repeatable)")
+    parser.add_argument("--codex", action="store_true",
+                        help="check Codex sessions instead of Claude Code")
     parser.add_argument("--demo", action="store_true", help="use made-up data, read no files")
     parser.add_argument("--version", action="version", version=f"gait {__version__}")
     args = parser.parse_args(argv)
@@ -699,6 +927,8 @@ def arguments(argv):
             parser.fail("--periods cannot be combined with --days, --until or --compare")
         if args.periods[0][1] > args.periods[1][0]:
             parser.fail("periods must be given earlier first and must not overlap")
+    if args.demo and args.codex:
+        parser.fail("--demo shows Claude Code data; it cannot be combined with --codex")
     if args.demo and (args.days is not None or args.until or args.periods):
         parser.fail("--demo uses its own dates; only --compare can be added")
     args.days = args.days or 7
@@ -722,21 +952,23 @@ def run(argv=None):
         labels = [f"Last {args.days} days" + (f" {until}" if args.until else "")]
 
     notes = ["DEMO: every number below comes from made-up data."] if args.demo else []
-    if not args.demo and min(s for s, _ in windows) < now - timedelta(days=RETENTION_DAYS):
+    if not args.demo and not args.codex and min(s for s, _ in windows) < now - timedelta(days=RETENTION_DAYS):
         notes.append(f"Claude Code deletes transcripts after {RETENTION_DAYS} days by "
                      "default, so older activity may be missing.")
 
     parsed = []
     for start, stop in windows:
         stats = new_stats()
+        dirs = (codex_dirs if args.codex else config_dirs)(args.config_dir)
         sources = (demo_sources(now) if args.demo
-                   else file_sources(config_dirs(args.config_dir), start, stats))
-        parsed.append(parse(sources, start, stop, stats))
+                   else file_sources(dirs, start, stats, args.codex))
+        parsed.append((parse_codex if args.codex else parse)(sources, start, stop, stats))
 
-    if not args.demo and not any(d["stats"]["files"] or d["stats"]["unreadable"]
-                                 for d in parsed):
-        print("No Claude Code transcripts found for this period.\n"
-              "Try --days 30, point --config-dir at your Claude folder, or run --demo.")
+    if not args.demo and not any(
+            d["stats"][k] for d in parsed for k in ("files", "unreadable", "compressed")):
+        tool, other = ("Codex", "") if args.codex else ("Claude Code", " Using Codex? Add --codex.")
+        print(f"No {tool} sessions found for this period.{other}\n"
+              f"Try --days 30, point --config-dir at your {tool} folder, or run --demo.")
         return 1
     if len(parsed) == 2:
         print(comparison(parsed[0], parsed[1], *labels, notes=notes))

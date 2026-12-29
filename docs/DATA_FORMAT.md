@@ -53,3 +53,33 @@ and results are keyed by their own id across all files. A parent's subagent summ
 See `QUIET_TYPES` in `gait.py`. Any other type is counted and reported as unrecognised.
 
 Tested variants: the synthetic records in `tests/`, and one real Windows history.
+
+# Codex session format, as Gait reads it
+
+Checked 2026-12-30 against the public source of
+[openai/codex `rust-v0.180.0`](https://github.com/openai/codex/tree/rust-v0.180.0). The format is
+internal. Gait's reading is tested on made-up files, not yet on a real Codex history.
+
+- Location: `sessions/` and `archived_sessions/` under `CODEX_HOME`, default `~/.codex`. Files are
+  `rollout-*.jsonl` or, once compressed, `rollout-*.jsonl.zst`. If both exist, the plain one is read.
+- Each line has `timestamp`, `type`, `payload` and sometimes `ordinal`.
+
+| Record | Use |
+|---|---|
+| `session_meta` (first one) | thread id, main or subagent, where inherited history ends |
+| `token_usage_record` | one model request, keyed by `response_id` |
+| `event_msg` / `token_count` | the same, in files or parts without the record above; unchanged totals are skipped |
+| `response_item` calls and outputs | calls the model made; exit code read from the text before `Output:` |
+| `event_msg` / `item_completed` | commands, patches and MCP calls run inside a script, with exit codes |
+| `compacted` | context reset |
+
+- `input_tokens` includes cached input, so Gait subtracts it: new = input - cached - cache writes.
+- Recent models send a script that runs several commands. Older history modes save only the script.
+  Its commands are then invisible, and Gait reports "not enough data" for those checks.
+- Output of a command inside a script goes to the script. Only the script's own output counts
+  towards large responses.
+- Exit code 1 from a search means "no match" and is not a failure. Commands the user typed, and
+  rejected or aborted calls, are ignored.
+- Any patch clears all remembered reads, so repeats are undercounted, never overcounted.
+- A fork's copied history is matched to its parent. If the parent file is outside the period or
+  deleted, copied activity can still be counted.

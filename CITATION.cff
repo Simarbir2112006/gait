@@ -1,13 +1,13 @@
 cff-version: 1.2.0
 message: If you use or write about Gait, please credit it like this.
 title: Gait
-abstract: A private, local checkup for your Claude Code habits.
+abstract: A private, local checkup for your Claude Code and Codex habits.
 type: software
 authors:
   - family-names: Sandhu
     given-names: Simarbir Singh
     website: https://github.com/Simarbir2112006
-version: 1.1.1
+version: 1.2.0
 date-released: 2026-12-30
 license: MIT
 repository-code: https://github.com/Simarbir2112006/gait

@@ -3,6 +3,14 @@
 This project uses [semantic versioning](https://semver.org/). Changes to report layout or to how
 a recommendation is decided are noted as such.
 
+## 1.2.0 (2026-12-30)
+
+- New: `--codex` checks OpenAI Codex sessions with the same five rules. Tested on made-up sessions
+  only so far. Compressed sessions need Python 3.14 or newer.
+- New: an optional Docker image that runs with networking off.
+- Quick start is now one command, or one file.
+- Claude Code numbers and rules have not changed.
+
 ## 1.1.1 (2026-12-30)
 
 - Credit and artwork name only the author. No change to any number.

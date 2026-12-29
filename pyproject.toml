@@ -5,9 +5,9 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "gait-checkup"
 dynamic = ["version"]
-description = "A private, local checkup for your Claude Code habits: up to three things to change, then a check on whether you did."
+description = "A private, local checkup for your Claude Code and Codex habits: up to three things to change, then a check on whether you did."
 authors = [{ name = "Simarbir Singh Sandhu" }]
-keywords = ["claude-code", "claude", "ai-coding", "developer-tools", "cli", "token-usage", "context-window"]
+keywords = ["claude-code", "claude", "codex", "ai-coding", "developer-tools", "cli", "token-usage", "context-window"]
 classifiers = [
     "Development Status :: 4 - Beta",
     "Environment :: Console",

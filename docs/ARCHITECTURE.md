@@ -12,5 +12,5 @@ One file, `gait.py`, so it can be read before it is run. It flows one way:
 
 `--compare` parses once per window. There is no cache and no stored state.
 
-A second provider would supply its own `sources` and `parse` producing the same dictionaries.
-No plugin system exists until that provider does.
+Codex has its own `codex_dirs` and `parse_codex`, which return the same dictionaries as `parse`, so
+everything after parsing is shared. There is no plugin system; a third tool would do the same.
