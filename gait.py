@@ -31,7 +31,12 @@ KINDS = {"Read": "read", "Grep": "search", "Glob": "search", "Edit": "edit",
          "Agent": "agent", "Task": "agent"}
 QUIET_TYPES = {"attachment", "summary", "ai-title", "last-prompt", "mode",
                "file-history-snapshot", "fork-context-ref", "progress",
-               "queue-operation", "permission-mode", "custom-title", "agent-name"}
+               "queue-operation", "permission-mode", "custom-title", "agent-name",
+               # seen in real histories (2026-12); none of them carries usage or tool calls
+               "data-flow-records", "api-request", "api-request-blob", "api-request-route",
+               "api-request-shape", "atis-latch", "call-started", "relocated", "tools-used",
+               "bridge-session", "file-history-delta", "cost-state", "derived-from",
+               "artifact-autoreact-ledger", "denial-counts"}
 TOKEN_FIELDS = ("input_tokens", "cache_creation_input_tokens",
                 "cache_read_input_tokens", "output_tokens")
 
@@ -388,9 +393,12 @@ def diagnose(m):
             "Name the relevant files and give a narrower task, so there is less to rediscover.")
 
     if m["responses"] >= 30 and (m["retries"] >= 3 or m["streaks"] >= 3):
-        add(max(m["retries"], m["streaks"]) / 3, "Break retry loops",
-            f"{m['retries']:,} failed calls repeated an earlier failure unchanged, and "
-            f"{m['streaks']:,} run(s) had 3 or more failures in a row.",
+        parts = []
+        if m["retries"]:
+            parts.append(f"{m['retries']:,} failed call(s) repeated an earlier failure unchanged.")
+        if m["streaks"]:
+            parts.append(f"{m['streaks']:,} run(s) had 3 or more failures in a row.")
+        add(max(m["retries"], m["streaks"]) / 3, "Break retry loops", " ".join(parts),
             "When the same failure comes back, pause and set one narrow debugging goal "
             "before continuing.")
 
@@ -525,7 +533,10 @@ def comparison(before, after, label_before, label_after, notes=()):
         for label, part, whole, minimum in (
                 ("Repeat reads per 100 reads", "repeats", "reads", 30),
                 ("Failed calls per 100 responses", "failed", "responses", 30),
+                ("Unchanged retries per 100", "retries", "responses", 30),
                 ("Large responses per 100", "big", "responses", 30),
+                ("Requests over 150K context %", "large_context", "main_requests", MIN_REQUESTS),
+                ("Large subagent results %", "big_returns", "agent_calls", 5),
                 ("Subagent share of requests %", "sub_requests", "requests", MIN_REQUESTS)):
             out += wrap(label) if len(label) > width() - 19 else []
             out.append(line("" if len(label) > width() - 19 else label,
