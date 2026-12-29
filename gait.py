@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
-"""Gait by Piercroft: a local, read-only checkup of your AI coding habits.
+"""Gait: a local, read-only checkup of your AI coding habits.
+
+By Simarbir Singh Sandhu, Piercroft. MIT licence.
 
 No network, no subprocesses, no file writes. Transcript text is only held in
 memory long enough to count and compare it; the report prints fixed labels and
@@ -11,6 +13,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import shutil
 import stat
 import statistics
@@ -19,7 +22,7 @@ import textwrap
 from collections import Counter
 from datetime import date, datetime, time, timedelta, timezone
 
-__version__ = "1.0.0"
+__version__ = "1.1.0"
 
 # Thresholds are starting hypotheses, not validated facts. See docs/DIAGNOSTIC_METHODOLOGY.md.
 LARGE_CONTEXT = 300_000      # input tokens per request; 1M-window models compact near 400K
@@ -41,6 +44,7 @@ QUIET_TYPES = {"attachment", "summary", "ai-title", "last-prompt", "mode",
                "artifact-autoreact-ledger", "denial-counts"}
 # shell commands that only look at things; counted as reads so repeats show up
 LOOKING = {"cat", "grep", "rg", "find", "ls", "head", "tail", "wc"}
+CD_FIRST = re.compile(r"""cd\s+("[^"]*"|'[^']*'|\S+)\s*&&\s*""")  # "cd somewhere && ..."
 # results that mean "not run", not "failed" (harness wording, may change)
 NOT_RUN = ("The user doesn't want to proceed", "<tool_use_error>Cancelled",
            "<tool_use_error>Sibling tool call errored")
@@ -193,7 +197,7 @@ def new_stats():
 
 def parse(sources, start, end, stats):
     """Collect de-duplicated requests, tool calls and results dated in [start, end)."""
-    requests, calls, results, compactions = {}, {}, {}, set()
+    requests, calls, results = {}, {}, {}
     epochs = {}  # thread -> number of compactions seen so far
     earlier = set()  # requests that began before this window
     started = {}  # session -> first time seen in this window
@@ -227,11 +231,7 @@ def parse(sources, start, end, stats):
 
             if kind == "system":
                 if record.get("subtype") == "compact_boundary":
-                    mark = _text(record.get("uuid")) or (thread, stamp)
-                    if mark not in compactions:
-                        epochs[thread] = epochs.get(thread, 0) + 1
-                        if inside:
-                            compactions.add(mark)
+                    epochs[thread] = epochs.get(thread, 0) + 1
                 continue
             if stamp >= end:
                 continue
@@ -254,11 +254,10 @@ def parse(sources, start, end, stats):
                     continue
                 usage = _usage(message.get("usage"))
                 seen = requests.get(key)
-                if key in earlier:
-                    pass
-                elif seen is None:
-                    requests[key] = {"usage": usage, "sub": sub, "thread": thread,
-                                     "session": session}
+                if seen is None:
+                    if key not in earlier:
+                        requests[key] = {"usage": usage, "sub": sub, "thread": thread,
+                                         "session": session}
                 else:  # streaming snapshot or copy: keep the fullest usage, prefer main
                     if usage and (not seen["usage"] or sum(usage) > sum(seen["usage"])):
                         seen["usage"] = usage
@@ -277,9 +276,9 @@ def parse(sources, start, end, stats):
                     kind_of = KINDS.get(name, "other")
                     if name in ("Bash", "PowerShell"):
                         command = _text(args.get("command"))
-                        words = command.split(None, 1)
-                        looking = (words and words[0] in LOOKING
-                                   and not any(mark in command for mark in (">", ";", "&")))
+                        action = CD_FIRST.sub("", command.strip(), count=1)
+                        looking = (action.split(None, 1)[:1] or [""])[0] in LOOKING and not any(
+                            mark in action for mark in (">", ";", "&", "\n"))
                         kind_of = "search" if looking else "shell"
                         args = {"command": command}  # the description varies between retries
                     calls[call_id] = {
@@ -292,11 +291,11 @@ def parse(sources, start, end, stats):
                     call_id = _text(block.get("tool_use_id"))
                     if call_id and call_id not in results:
                         text = _result_text(block.get("content"))
-                        results[call_id] = (
-                            block.get("is_error") is True and not text.startswith(NOT_RUN),
-                            len(text), _digest(text), text.startswith(SPILLED))
+                        error = block.get("is_error") is True
+                        results[call_id] = None if error and text.startswith(NOT_RUN) else (
+                            error, len(text), _digest(text), text.startswith(SPILLED))
     return {"requests": list(requests.values()), "calls": calls, "results": results,
-            "compactions": len(compactions), "started": started, "stats": stats}
+            "started": started, "stats": stats}
 
 
 # --- measuring ---------------------------------------------------------------
@@ -372,7 +371,7 @@ def measure(data):
         "calls": len(calls), "tokens": tokens,
         "median_context": int(statistics.median(s for _, s in context)) if context else 0,
         "large_context_sessions": sum(1 for n in where["large_context"].values() if n),
-        "compactions": data["compactions"], "worst": worst,
+        "worst": worst,
         "reads": reads, "failed": failed, "responses": responses, "sub_reads": sub_reads,
         **{key: sum(counts.values()) for key, counts in where.items()},
     }
@@ -437,7 +436,7 @@ def diagnose(m):
     if m["retries"] >= 3 and retry_rate >= 1:
         found["Break retry loops"] = (
             f"{m['retries']:,} failed calls repeated an identical earlier failure with no "
-            "edit in between." + _worst(m, "retries"),
+            "recorded edit in between." + _worst(m, "retries"),
             "When the same failure comes back, pause and set one narrow debugging goal "
             "before continuing.")
 
@@ -497,7 +496,7 @@ def row(label, value):
     return f"{label:<{min(34, width() - 12)}}{value:>10}"
 
 
-HEADER = ["GAIT BY PIERCROFT", "Make every session count.", ""]
+HEADER = ["GAIT", "By Simarbir Singh Sandhu, Piercroft", "Make every session count.", ""]
 
 
 def footer():
@@ -505,7 +504,7 @@ def footer():
             "No source code or identifiers included.", "",
             *wrap("Recorded tokens may not match what counts against your subscription "
                   "limits."), "",
-            *wrap("Independent tool by Piercroft. Not affiliated with Anthropic.")]
+            *wrap("Independent tool. Not affiliated with Anthropic.")]
 
 
 def report(data, period, notes=()):
@@ -594,9 +593,9 @@ def comparison(before, after, label_before, label_after, notes=()):
         flagged = [{f[0] for f in diagnose(m)} for m in (a, b)]
         changed = [title for title, _ in RULES if title in flagged[0] | flagged[1]]
         for title in changed:
-            after_text = ("flagged" if title in flagged[1]
-                          else "not enough data" if title in not_judged(b) else "not flagged")
-            out += pair(title, "flagged" if title in flagged[0] else "not flagged", after_text)
+            out += pair(title, *("flagged" if title in found
+                                 else "not enough data" if title in not_judged(m)
+                                 else "not flagged" for found, m in zip(flagged, (a, b))))
         if not changed:
             out.append("Nothing was flagged in either period.")
         out += [""] + wrap("These are observed changes, not proof of cause. Easier or harder "
@@ -678,7 +677,7 @@ def _days(text):
 
 def arguments(argv):
     parser = QuietParser(
-        prog="gait", allow_abbrev=False,
+        allow_abbrev=False,
         description="A local, private checkup of your Claude Code habits.",
         epilog="Exit codes: 0 report shown, 1 no transcripts found, 2 bad arguments, "
                "3 unexpected error.")

@@ -31,7 +31,6 @@ class Rules(unittest.TestCase):
             if i % 10 == 9:
                 t.add("system", subtype="compact_boundary")
         self.assertEqual(titles(t), [])
-        self.assertEqual(measured(t)["compactions"], 6)
 
     def test_repeated_identical_reads(self):
         t = work(Thread())
@@ -83,12 +82,27 @@ class Rules(unittest.TestCase):
             t.call("Bash", {"command": "x"}, output=text, error=True)
         self.assertEqual(measured(t)["failed"], 0)
 
-    def test_repeated_shell_searches_are_seen(self):
+    def test_a_rejected_edit_changes_nothing(self):
         t = work(Thread())
-        for i in range(8):
-            t.call("Bash", {"command": "rg needle", "description": str(i)})
-            t.call("Bash", {"command": "rg needle > out"})
-        self.assertEqual(measured(t)["repeats"], 7)
+        for _ in range(5):
+            t.call("Bash", {"command": "make"}, error=True)
+            t.call("Edit", {"file_path": "f"}, output=gait.NOT_RUN[0], error=True)
+        self.assertEqual(measured(t)["retries"], 4)
+
+    def test_repeated_shell_searches_are_seen(self):
+        for command in ("rg needle", "cd /some/dir && rg needle | head", 'cd "a b" && ls'):
+            t = work(Thread())
+            for i in range(8):
+                t.call("Bash", {"command": command, "description": str(i)})
+            self.assertEqual(measured(t)["repeats"], 7, command)
+
+    def test_shell_commands_that_do_more_are_not_searches(self):
+        for command in ("rg needle > out", "ls; make", "cat a && make", "cat a\nmake",
+                        "cd x && make", "", "cd x &&"):
+            t = work(Thread())
+            for _ in range(8):
+                t.call("Bash", {"command": command})
+            self.assertEqual(measured(t)["repeats"], 0, command)
 
     def test_spilled_output_counts_as_large(self):
         t = work(Thread())
@@ -186,6 +200,17 @@ class Comparison(unittest.TestCase):
         self.assertIn("before flagged, after not flagged", lines[at + 1])
         self.assertIn("more than 2x", text)
         self.assertIn("not proof of cause", text)
+
+    def test_before_period_without_a_sample_is_not_called_clear(self):
+        after = work(Thread("b"), 60)
+        for _ in range(12):
+            after.call("Read", {"file_path": "same"})
+        before = Thread("a")
+        for i in range(60):
+            before.call("Bash", {"command": f"run {i}"})
+        lines = gait.comparison(parsed(before), parsed(after), "a", "b").splitlines()
+        at = lines.index("Review repeated investigation")
+        self.assertIn("before not enough data, after flagged", lines[at + 1])
 
     def test_empty_period_does_not_divide_by_zero(self):
         text = gait.comparison(parsed(), parsed(work(Thread())), "a", "b")

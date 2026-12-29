@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Question or idea
+    url: https://github.com/Simarbir2112006/gait/discussions
+    about: Ask, suggest, or say which other coding agent you want supported.
+  - name: Security or privacy leak
+    url: https://github.com/Simarbir2112006/gait/security/advisories/new
+    about: Report it privately, please.

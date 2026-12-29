@@ -1,119 +1,224 @@
-# Gait by Piercroft
+<div align="center">
 
-Make every session count.
+<img src="docs/assets/banner.svg" alt="Gait. Make every session count. By Simarbir Singh Sandhu, Piercroft." width="100%">
 
-Gait reads the Claude Code session files already on your computer and prints one screen: up to
-three habits worth changing, with the numbers behind each. Run it again later to see whether
-they changed. It runs offline, makes no model calls and prints no text from your sessions.
+<br><br>
 
-## Why not just `/usage` or `/insights`?
+[![Stars](https://img.shields.io/github/stars/Simarbir2112006/gait?style=for-the-badge&label=stars&color=f37739&labelColor=202038&logo=github)](https://github.com/Simarbir2112006/gait/stargazers)
+![Views](https://komarev.com/ghpvc/?username=simarbir-gait&label=VIEWS&color=422775&style=for-the-badge)
+[![Release](https://img.shields.io/github/v/release/Simarbir2112006/gait?style=for-the-badge&color=a8461f&labelColor=202038)](https://github.com/Simarbir2112006/gait/releases)
+[![Tests](https://img.shields.io/github/actions/workflow/status/Simarbir2112006/gait/test.yml?branch=main&style=for-the-badge&label=tests&labelColor=202038)](https://github.com/Simarbir2112006/gait/actions)
 
-Use them. [`/usage`](https://code.claude.com/docs/en/costs) already gives recommendations on
-paid plans and can act on some of them. Gait is for what they don't do:
+[![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-3776AB?style=flat-square&logo=python&logoColor=white)](#quick-start)
+![Dependencies: none](https://img.shields.io/badge/dependencies-none-2ea44f?style=flat-square)
+![Network calls: none](https://img.shields.io/badge/network_calls-none-2ea44f?style=flat-square)
+![Windows, macOS, Linux](https://img.shields.io/badge/Windows_%7C_macOS_%7C_Linux-tested_in_CI-545064?style=flat-square)
+[![MIT](https://img.shields.io/badge/license-MIT-545064?style=flat-square)](LICENSE)
 
-- compare two periods, so you can see whether a change of habit showed up
-- look at tool-level patterns: identical retries, repeated reads, oversized output, subagents
-  reading the same things
-- work from local files without a paid plan or a model call
-- produce a report with no project names, paths or code in it
+**Find out how you use Claude Code, change up to three habits, then check whether they changed.**
 
-Other tools cover parts of this too ([comparison](docs/COMPETITIVE_ANALYSIS.md)).
+[Quick start](#quick-start) · [What it finds](#what-it-finds) · [Compare weeks](#compare-two-weeks) · [Privacy](#privacy) · [FAQ](#faq) · [Contribute](#contribute)
 
-## Get it
+</div>
 
-You need Python 3.11 or newer and nothing else. On some systems the command is `python3`; check
-`python3 --version` first, because older versions are common.
+---
 
-```
+A token counter tells you how much Claude Code usage you burned. It doesn't tell you that you
+re-ran the same failing command nine times, or that one session pulled in half your build logs.
+
+Gait does. It reads the session files already on your computer and prints one screen: what
+happened, how often, which session was worst, and what to try instead.
+
+<div align="center">
+<img src="docs/assets/demo.svg" alt="Gait's demo report in a terminal, with two recommendations. All numbers are made up." width="760">
+<br><sub>Real output of <code>--demo</code>. The numbers are made up.</sub>
+</div>
+
+## Quick start
+
+You need [Python 3.11+](https://www.python.org/downloads/). Nothing else.
+
+```bash
 git clone https://github.com/Simarbir2112006/gait
 cd gait
-python gait.py --demo        # made-up data, reads nothing
-python gait.py               # your last 7 days
+python gait.py --demo      # made-up data, reads none of your files
+python gait.py             # your last 7 days
 ```
 
-Or install the command: `pipx install git+https://github.com/Simarbir2112006/gait` (then
-`gait-checkup`). All of the code is in [gait.py](gait.py), so you can read it first.
+On macOS and Linux the command is usually `python3`.
 
-```
-python gait.py --days 14
-python gait.py --compare     # last 7 days against the 7 before
-python gait.py --periods 2026-11-01:2026-11-07 2026-11-15:2026-11-21
-python gait.py --config-dir /path/to/claude-config
-```
+<details>
+<summary><b>Install it as a command instead</b></summary>
 
-Gait looks in `--config-dir`, then `CLAUDE_CONFIG_DIR`, then `~/.claude` and `~/.config/claude`.
-
-## Example (made-up data, trimmed)
-
-```
-Analysis period: Last 7 days
-Data coverage: Sufficient
-
-YOUR RECOMMENDATIONS
-
-1. Review repeated investigation
-   Evidence: 18 of 120 reads and searches returned exactly what the same
-   agent had already seen. Most in the session active from Sun 27 Dec
-   02:08: 6.
-   Try: Name the relevant files and give a narrower task, so there is
-   less to rediscover.
+```bash
+pipx install git+https://github.com/Simarbir2112006/gait
+gait-checkup --compare
 ```
 
-The session time helps you find the worst case and judge for yourself.
+</details>
 
-## What it checks
+<details>
+<summary><b>All options</b></summary>
 
-| Recommendation | Looks for |
+| Option | What it does |
 |---|---|
-| Break retry loops | the same call failing again with no edit in between |
-| Review repeated investigation | a read or search returning exactly what that agent already saw |
-| Reduce large tool responses | tool output over 20K characters, or too big to show |
-| Tighten subagent tasks | subagents repeating each other's reads |
-| Review context management | many requests carrying over 300K input tokens |
+| `--days 14` | Look at a longer or shorter period (default 7) |
+| `--until 2026-12-20` | End the period on a past day |
+| `--compare` | Put this period next to the one before it |
+| `--periods A:B C:D` | Compare two date ranges, such as `2026-12-01:2026-12-07 2026-12-08:2026-12-14` |
+| `--config-dir DIR` | Use another Claude Code folder. Without it: `CLAUDE_CONFIG_DIR`, then `~/.claude` and `~/.config/claude` |
+| `--demo` | Use made-up data |
 
-A check without enough data says so instead of passing. Thresholds are starting guesses
-([methodology](docs/DIAGNOSTIC_METHODOLOGY.md)).
+</details>
 
-## Comparing periods
+## What it finds
 
-`--compare` shows each rate with its counts, before and after, and which recommendations were
-flagged in each. These are observations: easier work also means fewer failures. Claude Code
-deletes session files after 30 days by default (`cleanupPeriodDays`), so you can only compare
-what is still there. Gait saves nothing.
+| Habit | What Gait looks for | What it suggests |
+|---|---|---|
+| **Retry loops** | The same call failing again with no recorded edit in between | Pause and set one narrow debugging goal |
+| **Repeated investigation** | A read or search returning exactly what that agent already saw | Name the files and narrow the task |
+| **Large tool responses** | Output over 20K characters, or too big to show | Ask for filtered output |
+| **Overlapping subagents** | Subagents repeating each other's reads | Give each its own area |
+| **Heavy context** | Many requests carrying over 300K input tokens | Start fresh for unrelated work |
+
+You see three at most. If a check lacks enough data, Gait says so and doesn't call it a pass.
+The thresholds are starting guesses, all written down in the
+[methodology](docs/DIAGNOSTIC_METHODOLOGY.md). Tell me where they're wrong.
+
+## Compare two weeks
+
+Change something, work for a week, then run:
+
+```bash
+python gait.py --compare
+```
+
+```text
+Repeat reads per 100 reads
+    before 29.4 (30/102), after 15.0 (18/120)
+Unchanged retries per 100
+    before 12.5 (15/120), after 0.0 (0/120)
+
+YOUR RECOMMENDATIONS, BEFORE AND AFTER
+Break retry loops
+    before flagged, after not flagged
+```
+
+<sub>From <code>--demo --compare</code>, made-up data.</sub>
+
+This shows what changed, not why. An easier week also has fewer failures. Claude Code deletes
+session files after 30 days by default, so compare before they go.
+
+## How it compares
+
+| | Gait | `/usage` | `/insights` | [ccusage](https://ccusage.com/) |
+|---|:---:|:---:|:---:|:---:|
+| Suggests habits to change | ✅ | ✅ paid plans | ✅ | – |
+| Compares two periods of habits | ✅ | – | – | – |
+| Makes no model calls | ✅ | ✅ | – | ✅ |
+| Shows token totals | ✅ | ✅ | – | ✅ |
+| Shows cost and plan limits | – | ✅ | – | cost |
+
+From each tool's public documentation on 30 December 2026; "–" means not documented there. They
+work well together. Gait's token totals matched ccusage exactly over 28 days of one real history.
+More tools are in the [full comparison](docs/COMPETITIVE_ANALYSIS.md).
+
+## How it works
+
+```mermaid
+flowchart LR
+    A[Session files<br>on your disk] --> B[Read and<br>de-duplicate]
+    B --> C[Count<br>patterns]
+    C --> D[Five fixed rules]
+    D --> E[One screen,<br>three tips at most]
+```
+
+The whole tool is one file, [gait.py](gait.py). Read it before you run it. There is more in
+[architecture](docs/ARCHITECTURE.md) and [data format](docs/DATA_FORMAT.md).
 
 ## Privacy
 
-Gait reads `*.jsonl` files under your Claude Code `projects` folder. It makes no network
-connections, starts no other programs, writes no files and follows no links out of that folder.
-The report holds fixed text, numbers and the start time of your worst sessions. It does show how
-much you work and when, so share it only if that is fine with you. Tests cover these points; see
-[the privacy model](docs/PRIVACY_MODEL.md) for what they do and do not prove.
+Session files can hold your code, keys and conversations, so Gait:
 
-## Limits
+- makes no network connections and no model calls
+- starts no other programs and writes no files
+- never prints file names, commands, code or anything else from a session
 
-- Claude Code's file format is internal and can change in any release.
-- Output tokens can be undercounted, especially for subagents.
-- Recorded tokens are not billed tokens or subscription-limit use.
-- Searches done through chained shell commands (`cd x && grep`) are not recognised.
-- Results from background subagents, instruction files and tool definitions are not assessed.
-- Gait cannot tell whether a long session or a repeated step was justified.
+The report does show how much you work, and when your worst sessions started. Share it only if
+you're fine with that. The [tests](tests/test_privacy.py) plant fake secrets in every field and
+fail if one shows up; the [privacy model](docs/PRIVACY_MODEL.md) says what that does and doesn't
+prove.
 
-## Platforms
+The view counter at the top of this page counts loads of this README. It has nothing to do with
+the tool.
 
-Tests run on Windows, Linux and macOS with Python 3.11 and 3.14 (GitHub Actions), and pass on
-WSL. It has been run on real session history on Windows only. Reports from macOS and Linux users
-are welcome.
+## FAQ
 
-## Development
+<details>
+<summary><b>Does it work with Codex, Cursor or Gemini CLI?</b></summary>
 
-```
+No, only Claude Code for now. Other tools store sessions differently. If you want one supported,
+say so in [Discussions](https://github.com/Simarbir2112006/gait/discussions).
+</details>
+
+<details>
+<summary><b>Does it cover claude.ai chats or Claude Code on the web?</b></summary>
+
+No. It reads the session files Claude Code saves on your own computer, and those live elsewhere.
+</details>
+
+<details>
+<summary><b>Will it save me money or usage?</b></summary>
+
+I don't know, so I don't claim it. It shows patterns that often cost usage. Recorded tokens are
+not the same as what counts against your plan.
+</details>
+
+<details>
+<summary><b>What does it miss?</b></summary>
+
+- Searches inside longer shell scripts (`cd folder && grep ...` is fine)
+- What background subagents send back
+- Instruction files and tool definitions
+- Whether a long session or a repeated step was the right call
+
+Claude Code's file format is internal and can change in any release.
+</details>
+
+<details>
+<summary><b>How do you know whether anyone uses it?</b></summary>
+
+I mostly don't. Gait has no telemetry. If it helped, or got something wrong, a star or a note in
+[Discussions](https://github.com/Simarbir2112006/gait/discussions) is how I find out.
+</details>
+
+## Contribute
+
+The most useful thing you can send is a recommendation that was wrong for your work. Reports from
+macOS and Linux matter most, because real-history testing so far has only been on Windows.
+
+- [Report wrong advice or a bug](https://github.com/Simarbir2112006/gait/issues/new/choose)
+- [Ask or suggest something](https://github.com/Simarbir2112006/gait/discussions)
+- [Contributing guide](CONTRIBUTING.md) · [Security policy](SECURITY.md) · [Changelog](CHANGELOG.md)
+
+```bash
 python -m unittest discover -s tests
 ```
 
-[Contributing](CONTRIBUTING.md) and [security policy](SECURITY.md). **Never post a real
-transcript in an issue.**
+**Never post a real session file.**
 
-## License
+<div align="center">
 
-[MIT](LICENSE). Gait is an independent tool by Piercroft, built with Claude Code. It is not
-affiliated with or endorsed by Anthropic.
+<br>
+
+[![Star history](https://api.star-history.com/svg?repos=simarbir2112006/gait&type=Date)](https://star-history.com/#Simarbir2112006/gait&Date)
+
+---
+
+### Made by [Simarbir Singh Sandhu](https://github.com/Simarbir2112006)
+
+[GitHub](https://github.com/Simarbir2112006) · [LinkedIn](https://www.linkedin.com/in/simarbir-singh-sandhu/) · [Piercroft](https://piercroft.com), my software studio
+
+<sub>Built with Claude Code. <a href="LICENSE">MIT</a> licence. Not affiliated with or endorsed by Anthropic.</sub>
+
+</div>
