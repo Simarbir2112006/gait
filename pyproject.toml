@@ -25,7 +25,6 @@ dependencies = []
 Homepage = "https://github.com/Simarbir2112006/gait"
 Changelog = "https://github.com/Simarbir2112006/gait/blob/main/CHANGELOG.md"
 Author = "https://github.com/Simarbir2112006"
-Piercroft = "https://piercroft.com"
 
 [project.scripts]
 gait-checkup = "gait:main"

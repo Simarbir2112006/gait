@@ -40,7 +40,7 @@ exhaustive.
 
 "Gait" is in use: PyPI [`gait`](https://pypi.org/project/gait/) and
 [`gait-ai`](https://pypi.org/project/gait-ai/) (installs a `gait` command), plus several
-AI developer tools on GitHub. Product name stays "Gait by Piercroft". If published to PyPI, use
+AI developer tools on GitHub. Product name stays "Gait". If published to PyPI, use
 `gait-checkup` (unregistered on the check date). Trademarks were not checked.
 
 ## Verdict

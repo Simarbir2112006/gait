@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Gait: a local, read-only checkup of your AI coding habits.
 
-By Simarbir Singh Sandhu, Piercroft. MIT licence.
+By Simarbir Singh Sandhu. MIT licence.
 
 No network, no subprocesses, no file writes. Transcript text is only held in
 memory long enough to count and compare it; the report prints fixed labels and
@@ -22,7 +22,7 @@ import textwrap
 from collections import Counter
 from datetime import date, datetime, time, timedelta, timezone
 
-__version__ = "1.1.0"
+__version__ = "1.1.1"
 
 # Thresholds are starting hypotheses, not validated facts. See docs/DIAGNOSTIC_METHODOLOGY.md.
 LARGE_CONTEXT = 300_000      # input tokens per request; 1M-window models compact near 400K
@@ -496,7 +496,7 @@ def row(label, value):
     return f"{label:<{min(34, width() - 12)}}{value:>10}"
 
 
-HEADER = ["GAIT", "By Simarbir Singh Sandhu, Piercroft", "Make every session count.", ""]
+HEADER = ["GAIT", "By Simarbir Singh Sandhu", "Make every session count.", ""]
 
 
 def footer():

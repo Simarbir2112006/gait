@@ -3,6 +3,10 @@
 This project uses [semantic versioning](https://semver.org/). Changes to report layout or to how
 a recommendation is decided are noted as such.
 
+## 1.1.1 (2026-12-30)
+
+- Credit and artwork name only the author. No change to any number.
+
 ## 1.1.0 (2026-12-30)
 
 Changes how some patterns are counted, so rates can differ from 1.0.0.

@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="docs/assets/banner.svg" alt="Gait. Make every session count. By Simarbir Singh Sandhu, Piercroft." width="100%">
+<img src="docs/assets/banner.svg" alt="Gait. Make every session count. By Simarbir Singh Sandhu." width="100%">
 
 [![Stars](https://img.shields.io/github/stars/Simarbir2112006/gait?style=for-the-badge&label=stars&color=f37739&labelColor=202038&logo=github)](https://github.com/Simarbir2112006/gait/stargazers)
 ![Views](https://komarev.com/ghpvc/?username=simarbir-gait&label=VIEWS&color=422775&style=for-the-badge)
@@ -217,7 +217,7 @@ python -m unittest discover -s tests
 
 ### Made by [Simarbir Singh Sandhu](https://github.com/Simarbir2112006)
 
-[GitHub](https://github.com/Simarbir2112006) · [LinkedIn](https://www.linkedin.com/in/simarbir-singh-sandhu/) · [Piercroft](https://piercroft.com), my software studio
+[GitHub](https://github.com/Simarbir2112006) · [LinkedIn](https://www.linkedin.com/in/simarbir-singh-sandhu/)
 
 <sub>Built with Claude Code. <a href="LICENSE">MIT</a> licence. Not affiliated with or endorsed by Anthropic.</sub>
 
