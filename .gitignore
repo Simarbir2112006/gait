@@ -1,0 +1,9 @@
+__pycache__/
+*.pyc
+.venv/
+dist/
+build/
+*.egg-info/
+# never commit real transcripts
+*.jsonl
+!tests/fixtures/**/*.jsonl
