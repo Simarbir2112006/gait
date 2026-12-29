@@ -2,8 +2,6 @@
 
 <img src="docs/assets/banner.svg" alt="Gait. Make every session count. By Simarbir Singh Sandhu, Piercroft." width="100%">
 
-<br><br>
-
 [![Stars](https://img.shields.io/github/stars/Simarbir2112006/gait?style=for-the-badge&label=stars&color=f37739&labelColor=202038&logo=github)](https://github.com/Simarbir2112006/gait/stargazers)
 ![Views](https://komarev.com/ghpvc/?username=simarbir-gait&label=VIEWS&color=422775&style=for-the-badge)
 [![Release](https://img.shields.io/github/v/release/Simarbir2112006/gait?style=for-the-badge&color=a8461f&labelColor=202038)](https://github.com/Simarbir2112006/gait/releases)
@@ -126,11 +124,10 @@ More tools are in the [full comparison](docs/COMPETITIVE_ANALYSIS.md).
 ## How it works
 
 ```mermaid
-flowchart LR
-    A[Session files<br>on your disk] --> B[Read and<br>de-duplicate]
-    B --> C[Count<br>patterns]
-    C --> D[Five fixed rules]
-    D --> E[One screen,<br>three tips at most]
+flowchart TB
+    A["Session files on your disk"] --> B["Read, and drop duplicates"]
+    B --> C["Count patterns and apply five fixed rules"]
+    C --> D["One screen, three tips at most"]
 ```
 
 The whole tool is one file, [gait.py](gait.py). Read it before you run it. There is more in
@@ -209,9 +206,12 @@ python -m unittest discover -s tests
 
 <div align="center">
 
-<br>
+<details>
+<summary><b>Star history</b></summary>
 
 [![Star history](https://api.star-history.com/svg?repos=simarbir2112006/gait&type=Date)](https://star-history.com/#Simarbir2112006/gait&Date)
+
+</details>
 
 ---
 
