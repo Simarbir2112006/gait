@@ -7,7 +7,7 @@ run, so claims about other tools are as their authors state them. "n/s" = not st
 
 | Command | What it does | Gap |
 |---|---|---|
-| [`/usage`](https://code.claude.com/docs/en/costs) | Tokens, cost, plan limits; on paid plans, attribution and behaviour recommendations (24h or 7d) | Closest built-in overlap. No period comparison or share export documented |
+| [`/usage`](https://code.claude.com/docs/en/costs) | Tokens, cost, plan limits; on paid plans, attribution and behaviour recommendations (24h or 7d), some it can act on | Closest built-in overlap. No period comparison or share export documented |
 | [`/context`](https://code.claude.com/docs/en/commands) | Current context grid with suggestions | No history |
 | [`/insights`](https://code.claude.com/docs/en/costs) | HTML report on friction and suggestions | Uses model calls and tokens |
 | [`/doctor`, alias `/checkup`](https://code.claude.com/docs/en/commands) | Setup and CLAUDE.md diagnosis | Not a habits report |

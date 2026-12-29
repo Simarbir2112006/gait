@@ -43,7 +43,8 @@ and results are keyed by their own id across all files. A parent's subagent summ
   ([issue](https://github.com/anthropics/claude-code/issues/84223)).
 - A copied record whose `requestId` was rewritten would count twice.
 - Rewound branches stay in the file and are counted.
-- A large output saved to `tool-results/` appears only as a short stub.
+- A large output saved to `tool-results/` appears only as a short `<persisted-output>` stub,
+  which Gait counts as a large response.
 - Whether all versions record instruction files or tool definitions is unknown, so Gait does
   not assess them.
 

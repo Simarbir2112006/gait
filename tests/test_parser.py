@@ -137,6 +137,13 @@ class Discovery(unittest.TestCase):
         self.assertEqual(sorted(sources), [(False, ("p", "s1"), 1), (True, ("p", "s1"), 1),
                                            (True, ("p", "s1"), 1)])
 
+    def test_projects_folder_can_be_named_directly(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            os.makedirs(os.path.join(tmp, "projects", "p"))
+            open(os.path.join(tmp, "projects", "p", "s.jsonl"), "w").close()
+            found = gait.find_transcripts([os.path.join(tmp, "projects")], gait.new_stats())
+            self.assertEqual(len(list(found)), 1)
+
     def test_oversized_line_is_skipped_and_counted(self):
         stats = gait.new_stats()
         import io

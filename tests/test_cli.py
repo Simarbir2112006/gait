@@ -23,12 +23,22 @@ class Cli(unittest.TestCase):
                 self.assertLessEqual(max(map(len, body.splitlines())), 44)
 
     def test_date_ranges(self):
-        code, _ = run("--demo", "--periods", "2026-01-01:2026-01-07", "2026-01-08:2026-01-14")
-        self.assertEqual(code, 0)
+        nowhere = ["--config-dir", "no-such-dir"]
+        good = run(*nowhere, "--periods", "2026-01-01:2026-01-07", "2026-01-08:2026-01-14")
+        self.assertEqual(good[0], 1)
         for bad in (["2026-01-01:2026-01-09", "2026-01-08:2026-01-14"],
                     ["2026-01-09:2026-01-01", "2026-02-01:2026-02-02"],
                     ["2026-01-08:2026-01-14", "2026-01-01:2026-01-07"]):
             self.assertEqual(run("--periods", *bad)[0], 2)
+
+    def test_errors_name_the_option_not_the_value(self):
+        self.assertIn("invalid value for --days", run("--days", "secretvalue")[1])
+        self.assertNotIn("secretvalue", run("--days", "secretvalue")[1])
+        self.assertEqual(run("--demo", "--days", "1")[0], 2)
+
+    def test_old_python_is_refused(self):
+        with mock.patch.object(gait.sys, "version_info", (3, 10, 0)):
+            self.assertEqual(run("--demo")[0], 2)
 
     def test_periods_reject_other_date_options(self):
         periods = ["--periods", "2026-01-01:2026-01-07", "2026-01-08:2026-01-14"]

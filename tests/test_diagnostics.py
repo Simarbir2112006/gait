@@ -22,12 +22,12 @@ class Rules(unittest.TestCase):
         self.assertEqual(titles(work(Thread(), 60)), [])
 
     def test_context_accumulation(self):
-        self.assertEqual(titles(work(Thread(), 60, context=200_000)), [CONTEXT])
+        self.assertEqual(titles(work(Thread(), 60, context=350_000)), [CONTEXT])
 
     def test_context_after_resets_does_not_fire(self):
         t = Thread()
         for i in range(60):
-            t.call("Read", {"file_path": str(i)}, context=200_000 if i % 10 == 9 else 20_000)
+            t.call("Read", {"file_path": str(i)}, context=350_000 if i % 10 == 9 else 20_000)
             if i % 10 == 9:
                 t.add("system", subtype="compact_boundary")
         self.assertEqual(titles(t), [])
@@ -71,11 +71,36 @@ class Rules(unittest.TestCase):
 
     def test_repeated_failures(self):
         t = work(Thread())
-        for _ in range(5):
-            t.call("Bash", {"command": "make"}, output="boom", error=True)
+        for i in range(5):
+            t.call("Bash", {"command": "make", "description": str(i)}, output="boom", error=True)
+            t.call("Bash", {"command": "cat log"}, output=str(i))
         self.assertEqual(titles(t), [RETRY])
-        m = measured(t)
-        self.assertEqual((m["retries"], m["streaks"]), (4, 1))
+        self.assertEqual(measured(t)["retries"], 4)
+
+    def test_rejected_or_cancelled_calls_are_not_failures(self):
+        t = work(Thread())
+        for text in gait.NOT_RUN * 3:
+            t.call("Bash", {"command": "x"}, output=text, error=True)
+        self.assertEqual(measured(t)["failed"], 0)
+
+    def test_repeated_shell_searches_are_seen(self):
+        t = work(Thread())
+        for i in range(8):
+            t.call("Bash", {"command": "rg needle", "description": str(i)})
+            t.call("Bash", {"command": "rg needle > out"})
+        self.assertEqual(measured(t)["repeats"], 7)
+
+    def test_spilled_output_counts_as_large(self):
+        t = work(Thread())
+        for i in range(6):
+            t.call("Bash", {"command": str(i)}, output=gait.SPILLED + "preview")
+        self.assertEqual(titles(t), [LARGE])
+
+    def test_findings_name_the_worst_session(self):
+        t = work(Thread())
+        for _ in range(8):
+            t.call("Read", {"file_path": "same"})
+        self.assertIn("session active from", gait.diagnose(measured(t))[0][1])
 
     def test_error_text_without_error_flag_is_not_a_failure(self):
         t = work(Thread())
@@ -83,7 +108,7 @@ class Rules(unittest.TestCase):
             t.call("Bash", {"command": "grep error log"}, output="ERROR error failed")
         self.assertEqual(measured(t)["failed"], 0)
 
-    def test_success_or_edit_between_attempts_is_not_a_retry(self):
+    def test_edit_or_success_between_attempts_is_not_a_retry(self):
         t = work(Thread())
         for i in range(8):
             t.call("Bash", {"command": "make"}, error=True)
@@ -98,13 +123,6 @@ class Rules(unittest.TestCase):
         for _ in range(5):
             t.call("Edit", {"file_path": "f"}, error=True)
         self.assertEqual(measured(t)["retries"], 4)
-
-    def test_successful_command_between_failures_is_not_a_retry(self):
-        t = work(Thread())
-        for _ in range(5):
-            t.call("Bash", {"command": "test"}, error=True)
-            t.call("Bash", {"command": "install"})
-        self.assertEqual(measured(t)["retries"], 0)
 
     def test_rare_failures_in_a_long_history_do_not_fire(self):
         t = work(Thread(), 2000)
@@ -121,12 +139,6 @@ class Rules(unittest.TestCase):
     def test_one_large_response_is_not_a_pattern(self):
         self.assertEqual(titles(work(Thread()).call("Bash", {"command": "a"}, output=BIG)), [])
 
-    def test_large_subagent_returns(self):
-        t = work(Thread())
-        for i in range(5):
-            t.call("Agent", {"prompt": str(i)}, output=BIG)
-        self.assertEqual(titles(t), [AGENTS])
-
     def test_heavy_cross_agent_overlap_fires_and_light_overlap_does_not(self):
         def fleet(shared):
             agents = []
@@ -139,14 +151,12 @@ class Rules(unittest.TestCase):
         self.assertEqual(titles(*fleet(10)), [AGENTS])
         self.assertEqual(titles(*fleet(2)), [])
 
-    def test_at_most_three_strongest_first(self):
-        t = work(Thread(), 60, context=200_000)
+    def test_at_most_three_in_priority_order(self):
+        t = work(Thread(), 60, context=350_000)
         for i in range(10):
-            t.call("Read", {"file_path": "same"}, context=200_000)
-            t.call("Bash", {"command": "x"}, output=BIG, error=True, context=200_000)
-        found = gait.diagnose(measured(t))
-        self.assertEqual(len(found), 3)
-        self.assertEqual(found[0][0], "strong")
+            t.call("Read", {"file_path": "same"}, context=350_000)
+            t.call("Bash", {"command": "x"}, output=BIG, error=True, context=350_000)
+        self.assertEqual(titles(t), [RETRY, REPEAT, LARGE])
 
     def test_insufficient_data_gives_no_recommendations(self):
         t = Thread()
@@ -157,14 +167,23 @@ class Rules(unittest.TestCase):
         self.assertNotIn("1. ", text)
 
 
+class Honesty(unittest.TestCase):
+    def test_rules_without_a_sample_are_named_not_cleared(self):
+        text = gait.report(parsed(work(Thread(), 55)), "test")
+        self.assertIn("Not enough data to check: Tighten subagent", text)
+
+
 class Comparison(unittest.TestCase):
-    def test_rates_and_warnings(self):
+    def test_rates_counts_and_what_changed(self):
         before = work(Thread(), 100)
-        for _ in range(11):
+        for _ in range(21):
             before.call("Read", {"file_path": "same"})
-        text = gait.comparison(parsed(before), parsed(work(Thread(), 40)), "a", "b")
-        row = next(x for x in text.splitlines() if x.startswith("Repeat reads"))
-        self.assertEqual(row.split()[-2:], ["9.0", "0.0"])
+        text = gait.comparison(parsed(before), parsed(work(Thread(), 55)), "a", "b")
+        lines = text.splitlines()
+        at = lines.index("Repeat reads per 100 reads")
+        self.assertIn("before 16.5 (20/121), after 0.0 (0/55)", lines[at + 1])
+        at = lines.index("Review repeated investigation")
+        self.assertIn("before flagged, after not flagged", lines[at + 1])
         self.assertIn("more than 2x", text)
         self.assertIn("not proof of cause", text)
 

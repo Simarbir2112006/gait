@@ -1,21 +1,23 @@
 # Diagnostic methodology
 
 All rules are deterministic and offline. **Every threshold is an engineering guess** to be
-revised with feedback. A rule that lacks its minimum sample stays silent. A report with fewer
-than 20 requests gives no recommendations.
+revised with feedback. A report with fewer than 50 requests gives no recommendations. A rule
+without its minimum sample is listed as "not enough data", never as passed.
 
-At most three findings are shown, ordered by observed value divided by threshold ("strength").
-At 2x or more the label is "strong", otherwise "moderate". No score, no savings estimate.
+At most three findings are shown, in the fixed order below: the most directly fixable habit
+first, context size last because it can be legitimate. There is no score, severity label or
+savings estimate. Each finding names the start time of the session with the most occurrences.
 
-| Rule | Signal | Minimum sample | Fires when | Not counted / exceptions | Limits |
-|---|---|---|---|---|---|
-| Context management | Main-session requests with 150K+ input tokens | 50 main requests | 10+ such requests and 25%+ of requests | Subagents; context after compaction is naturally smaller | Long context can be right for the task. On 1M-context models 150K is common |
-| Repeated investigation | Same read or search, same result, same agent | 30 reads/searches | 5+ repeats and 10+ per 100 | Changed result, other line range, after an edit or compaction, other agent or session | Shell reads (`cat`, `grep`) are not seen |
-| Retry loops | Failed call identical to an earlier failure; runs of 3+ failures | 30 results | 3+ retries and 1+ per 100, or 3+ runs and 0.5+ per 100 | Only `is_error`; a successful edit or command clears the memory | A rejected permission prompt is also `is_error`; polling a failing test can be intentional |
-| Large tool responses | Result text over 20K characters | 30 results | 5+ and 3+ per 100 | Subagent returns (next rule), images, empty reads | Characters, not tokens |
-| Subagent tasks | (a) subagent return over 20K characters; (b) subagent read repeating another agent's in the session | (a) 5 subagent calls | (a) 3+ returns and 20%+; (b) 10+ reads and 30%+ | Light overlap | Independent review by several agents is legitimate |
+| Rule | Minimum sample | Fires when | Not counted | Limits |
+|---|---|---|---|---|
+| Retry loops | 30 results | 3+ failed calls identical to an earlier failure, and 1+ per 100 | Only `is_error`; rejected and cancelled calls ignored; a successful edit, or success of the same call, clears the memory. Shell calls are compared by command, not description | Polling a failing test on purpose looks the same. Rejection wording may change |
+| Repeated investigation | 30 reads/searches | 5+ repeats and 10+ per 100 | Changed result, other line range, after an edit or compaction, other agent or session | Shell counts only simple `cat grep rg find ls head tail wc` commands without `> ; &` |
+| Large tool responses | 30 results | 5+ and 3+ per 100 over 20K characters, or saved to file (`<persisted-output>`) | Subagent returns | Characters, not tokens. Spill marker is observed, not documented |
+| Subagent tasks | 30 subagent reads | 10+ reads repeating another agent's in the session, and 30%+ | Light overlap | Independent review by several agents is legitimate |
+| Context management | 50 main requests | 10+ requests with 300K+ input tokens, and 25%+ | Subagents | 1M-window models compact near 400K; 200K-window models can never trigger this |
 
-Comparison shows the same signals as rates with fixed denominators, "n/a" below the minimum, and
-a warning when request counts differ by more than 2x.
+Comparison shows rates with their counts, "n/a" below the minimum, a warning when requests,
+reads or results differ by more than 2x, and which rules fired in each period.
 
-Not assessed in V1: instruction payloads and unused configured tools.
+Not assessed: instruction payloads, unused configured tools, and what background subagents
+return (it arrives as a notification whose format has not been verified).

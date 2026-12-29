@@ -7,3 +7,10 @@ build/
 # never commit real transcripts
 *.jsonl
 !tests/fixtures/**/*.jsonl
+
+# local working notes, not published
+CLAUDE.md
+AGENTS.md
+docs/STATUS.md
+docs/LAUNCH.md
+marketing/

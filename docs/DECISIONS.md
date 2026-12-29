@@ -10,4 +10,6 @@
 | Demo data generated in memory | No files written, nothing to ship |
 | `--periods START:END START:END` | Explicit ranges without extra flags |
 | Failures only from `is_error` | Matching the word "error" gives false positives |
-| Private repository until the owner approves release | Publishing needs approval |
+| No strong/moderate labels; fixed rule order | Ratios to guessed thresholds did not rank anything meaningfully |
+| Context threshold 300K | 150K is normal on 1M-window models |
+| Session start time in findings | Lets the user check a finding; no names or paths |

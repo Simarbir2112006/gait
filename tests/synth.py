@@ -52,4 +52,4 @@ def measured(*threads):
 
 
 def titles(*threads):
-    return [f[1] for f in gait.diagnose(measured(*threads))]
+    return [f[0] for f in gait.diagnose(measured(*threads))]

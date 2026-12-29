@@ -16,14 +16,15 @@ import stat
 import statistics
 import sys
 import textwrap
+from collections import Counter
 from datetime import date, datetime, time, timedelta, timezone
 
-__version__ = "1.0.0.dev0"
+__version__ = "1.0.0"
 
 # Thresholds are starting hypotheses, not validated facts. See docs/DIAGNOSTIC_METHODOLOGY.md.
-LARGE_CONTEXT = 150_000      # input tokens carried by one request
+LARGE_CONTEXT = 300_000      # input tokens per request; 1M-window models compact near 400K
 LARGE_RESULT = 20_000        # characters returned by one tool call
-MIN_REQUESTS = 20            # below this the whole report is "insufficient"
+MIN_REQUESTS = 50            # below this the whole report is "insufficient"
 MAX_LINE = 32 * 1024 * 1024  # characters; longer lines are skipped, not loaded
 RETENTION_DAYS = 30          # Claude Code's default transcript clean-up
 
@@ -38,6 +39,12 @@ QUIET_TYPES = {"attachment", "summary", "ai-title", "last-prompt", "mode",
                "api-request-shape", "atis-latch", "call-started", "relocated", "tools-used",
                "bridge-session", "file-history-delta", "cost-state", "derived-from",
                "artifact-autoreact-ledger", "denial-counts"}
+# shell commands that only look at things; counted as reads so repeats show up
+LOOKING = {"cat", "grep", "rg", "find", "ls", "head", "tail", "wc"}
+# results that mean "not run", not "failed" (harness wording, may change)
+NOT_RUN = ("The user doesn't want to proceed", "<tool_use_error>Cancelled",
+           "<tool_use_error>Sibling tool call errored")
+SPILLED = "<persisted-output>"  # output too big to show: saved to a file, preview returned
 TOKEN_FIELDS = ("input_tokens", "cache_creation_input_tokens",
                 "cache_read_input_tokens", "output_tokens")
 
@@ -65,7 +72,11 @@ def find_transcripts(dirs, stats):
     """Yield (path, project_relative_parts) for every transcript under <dir>/projects."""
     seen = set()
     for base in dirs:
-        root = os.path.realpath(os.path.join(os.path.expanduser(base), "projects"))
+        base = os.path.expanduser(base)
+        nested = os.path.join(base, "projects")
+        if os.path.basename(os.path.normpath(base)) != "projects" or os.path.isdir(nested):
+            base = nested  # --config-dir may also name the projects folder itself
+        root = os.path.realpath(base)
         if root in seen or not os.path.isdir(root):
             continue
         seen.add(root)
@@ -185,6 +196,7 @@ def parse(sources, start, end, stats):
     requests, calls, results, compactions = {}, {}, {}, set()
     epochs = {}  # thread -> number of compactions seen so far
     earlier = set()  # requests that began before this window
+    started = {}  # session -> first time seen in this window
     for file_id, file_is_sub, session, lines in sources:
         for line in lines:
             if not line.strip():
@@ -210,6 +222,8 @@ def parse(sources, start, end, stats):
             sub = file_is_sub or record.get("isSidechain") is True
             thread = (file_id, _text(record.get("agentId")), sub)
             inside = start <= stamp < end
+            if inside and (session not in started or stamp < started[session]):
+                started[session] = stamp
 
             if kind == "system":
                 if record.get("subtype") == "compact_boundary":
@@ -260,9 +274,16 @@ def parse(sources, start, end, stats):
                         continue
                     name, args = _text(block.get("name")), _dict(block.get("input"))
                     path = _text(args.get("file_path") or args.get("notebook_path"))
+                    kind_of = KINDS.get(name, "other")
+                    if name in ("Bash", "PowerShell"):
+                        command = _text(args.get("command"))
+                        words = command.split(None, 1)
+                        looking = (words and words[0] in LOOKING
+                                   and not any(mark in command for mark in (">", ";", "&")))
+                        kind_of = "search" if looking else "shell"
+                        args = {"command": command}  # the description varies between retries
                     calls[call_id] = {
-                        "kind": "shell" if name in ("Bash", "PowerShell")
-                        else KINDS.get(name, "other"),
+                        "kind": kind_of,
                         "signature": _digest(json.dumps([name, args], sort_keys=True)),
                         "path": _digest(path) if path else None,
                         "thread": thread, "session": session, "sub": sub,
@@ -271,10 +292,11 @@ def parse(sources, start, end, stats):
                     call_id = _text(block.get("tool_use_id"))
                     if call_id and call_id not in results:
                         text = _result_text(block.get("content"))
-                        results[call_id] = (block.get("is_error") is True, len(text),
-                                            _digest(text))
+                        results[call_id] = (
+                            block.get("is_error") is True and not text.startswith(NOT_RUN),
+                            len(text), _digest(text), text.startswith(SPILLED))
     return {"requests": list(requests.values()), "calls": calls, "results": results,
-            "compactions": len(compactions), "stats": stats}
+            "compactions": len(compactions), "started": started, "stats": stats}
 
 
 # --- measuring ---------------------------------------------------------------
@@ -284,46 +306,40 @@ def measure(data):
     requests, calls, results = data["requests"], data["calls"], data["results"]
     tokens = [sum(r["usage"][i] for r in requests if r["usage"]) for i in range(4)]
     context = [(r, sum(r["usage"][:3])) for r in requests if r["usage"] and not r["sub"]]
-    large = [r for r, size in context if size >= LARGE_CONTEXT]
+    where = {key: Counter() for key in ("large_context", "repeats", "retries", "big",
+                                        "shared_reads")}  # per session, to name the worst
+    where["large_context"].update(r["session"] for r, size in context if size >= LARGE_CONTEXT)
 
-    reads = repeats = failed = retries = streaks = responses = big = 0
-    agent_calls = big_returns = sub_reads = shared_reads = 0
+    reads = failed = responses = sub_reads = 0
     seen = {}       # thread -> {signature: (result digest, path)} since last reset
     failing = {}    # thread -> signatures that failed and have not been changed since
-    run = {}        # thread -> current consecutive failures
     readers = {}    # (session, signature, digest) -> threads that read it
     epochs = {}
     for call_id, call in calls.items():
         thread, kind, signature = call["thread"], call["kind"], call["signature"]
+        session = call["session"]
         if epochs.get(thread) != call["epoch"]:  # compaction: re-reading is legitimate
             epochs[thread] = call["epoch"]
             seen[thread] = {}
         known = seen.setdefault(thread, {})
         bad = failing.setdefault(thread, set())
+
         if kind in ("read", "search"):
             reads += 1
-        agent_calls += kind == "agent"
         result = results.get(call_id)
         if result is None:
             continue
-        error, size, digest = result
+        error, size, digest, spilled = result
         responses += 1
-        if kind == "agent":
-            big_returns += size >= LARGE_RESULT
-        elif kind != "read" or size:
-            big += size >= LARGE_RESULT
+        if kind != "agent" and (spilled or size >= LARGE_RESULT):
+            where["big"][session] += 1
 
         if error:
             failed += 1
-            retries += signature in bad
+            where["retries"][session] += signature in bad
             bad.add(signature)
-            run[thread] = run.get(thread, 0) + 1
-            streaks += run[thread] == 3
             continue
-        run[thread] = 0
         bad.discard(signature)
-        if kind == "shell":
-            bad.clear()
         if kind == "edit":  # the edited file, and any search, may now differ
             for old, (_, path) in list(known.items()):
                 if path is None or path == call["path"]:
@@ -331,13 +347,19 @@ def measure(data):
             bad.clear()
         if kind in ("read", "search"):
             previous = known.get(signature)
-            repeats += previous is not None and previous[0] == digest
+            where["repeats"][session] += previous is not None and previous[0] == digest
             known[signature] = (digest, call["path"])
-            group = readers.setdefault((call["session"], signature, digest), set())
+            group = readers.setdefault((session, signature, digest), set())
             if call["sub"]:
                 sub_reads += 1
-                shared_reads += any(other != thread for other in group)
+                where["shared_reads"][session] += any(other != thread for other in group)
             group.add(thread)
+
+    worst = {}
+    for key, counts in where.items():
+        if counts and max(counts.values()):
+            session, count = max(counts.items(), key=lambda item: item[1])
+            worst[key] = (data["started"][session], count)
 
     active = requests + list(calls.values())
     return {
@@ -349,13 +371,10 @@ def measure(data):
         "no_usage": sum(not r["usage"] for r in requests),
         "calls": len(calls), "tokens": tokens,
         "median_context": int(statistics.median(s for _, s in context)) if context else 0,
-        "large_context": len(large),
-        "large_context_sessions": len({r["session"] for r in large}),
-        "compactions": data["compactions"],
-        "reads": reads, "repeats": repeats, "failed": failed, "retries": retries,
-        "streaks": streaks, "responses": responses, "big": big,
-        "agent_calls": agent_calls, "big_returns": big_returns,
-        "sub_reads": sub_reads, "shared_reads": shared_reads,
+        "large_context_sessions": sum(1 for n in where["large_context"].values() if n),
+        "compactions": data["compactions"], "worst": worst,
+        "reads": reads, "failed": failed, "responses": responses, "sub_reads": sub_reads,
+        **{key: sum(counts.values()) for key, counts in where.items()},
     }
 
 
@@ -388,71 +407,73 @@ def quality(m, stats):
 
 # --- diagnostic rules --------------------------------------------------------
 
+# (title, smallest sample needed to judge: (measure, count)). Order is priority:
+# the most directly fixable habit first, context size last because it can be legitimate.
+RULES = (
+    ("Break retry loops", ("responses", 30)),
+    ("Review repeated investigation", ("reads", 30)),
+    ("Reduce large tool responses", ("responses", 30)),
+    ("Tighten subagent tasks", ("sub_reads", 30)),
+    ("Review context management", ("main_requests", 50)),
+)
+
+
+def _worst(m, key):
+    if key not in m["worst"]:
+        return ""
+    stamp, count = m["worst"][key]
+    return f" Most in the session active from {stamp.astimezone():%a %d %b %H:%M}: {count:,}."
+
+
+def not_judged(m):
+    return [title for title, (key, minimum) in RULES if m[key] < minimum]
+
+
 def diagnose(m):
-    """Return up to three (strength, title, evidence, advice), strongest first."""
-    found = []
-
-    def add(score, title, evidence, advice):
-        found.append((score, title, evidence, advice))
-
-    share = rate(m["large_context"], m["main_requests"])
-    if m["main_requests"] >= 50 and m["large_context"] >= 10 and share >= 25:
-        add(share / 25, "Review context management",
-            f"{m['large_context']:,} main-session requests ({share:.0f}%) carried over "
-            f"{LARGE_CONTEXT // 1000}K input tokens, across {m['large_context_sessions']} session(s).",
-            "When you switch to an unrelated task, start a fresh session and carry over only "
-            "what the next task needs. Long context is fine when the task really needs it.")
-
-    per_100 = rate(m["repeats"], m["reads"])
-    if m["reads"] >= 30 and m["repeats"] >= 5 and per_100 >= 10:
-        add(per_100 / 10, "Review repeated investigation",
-            f"{m['repeats']:,} of {m['reads']:,} reads and searches returned exactly what the "
-            "same agent had already seen.",
-            "Name the relevant files and give a narrower task, so there is less to rediscover.")
+    """Return up to three (title, evidence, advice), in the order of RULES."""
+    found = {}
 
     retry_rate = rate(m["retries"], m["responses"])
-    streak_rate = rate(m["streaks"], m["responses"])
-    retrying = m["retries"] >= 3 and retry_rate >= 1
-    streaking = m["streaks"] >= 3 and streak_rate >= 0.5
-    if m["responses"] >= 30 and (retrying or streaking):
-        parts = []
-        if m["retries"]:
-            parts.append(f"{m['retries']:,} failed call(s) repeated an earlier failure unchanged.")
-        if m["streaks"]:
-            parts.append(f"{m['streaks']:,} run(s) had 3 or more failures in a row.")
-        add(max(retry_rate if retrying else 0, streak_rate / 0.5 if streaking else 0),
-            "Break retry loops", " ".join(parts),
+    if m["retries"] >= 3 and retry_rate >= 1:
+        found["Break retry loops"] = (
+            f"{m['retries']:,} failed calls repeated an identical earlier failure with no "
+            "edit in between." + _worst(m, "retries"),
             "When the same failure comes back, pause and set one narrow debugging goal "
             "before continuing.")
 
+    if m["repeats"] >= 5 and rate(m["repeats"], m["reads"]) >= 10:
+        found["Review repeated investigation"] = (
+            f"{m['repeats']:,} of {m['reads']:,} reads and searches returned exactly what the "
+            "same agent had already seen." + _worst(m, "repeats"),
+            "Name the relevant files and give a narrower task, so there is less to rediscover.")
+
     per_100 = rate(m["big"], m["responses"])
-    if m["responses"] >= 30 and m["big"] >= 5 and per_100 >= 3:
-        add(per_100 / 3, "Reduce large tool responses",
-            f"{m['big']:,} tool responses were over {LARGE_RESULT // 1000}K characters "
-            f"({per_100:.0f} per 100).",
+    if m["big"] >= 5 and per_100 >= 3:
+        found["Reduce large tool responses"] = (
+            f"{m['big']:,} tool responses were over {LARGE_RESULT // 1000}K characters or too "
+            f"big to show ({per_100:.0f} per 100)." + _worst(m, "big"),
             "Ask for filtered or summarised command output, and read only the part of a "
             "file you need.")
 
     overlap = rate(m["shared_reads"], m["sub_reads"])
-    return_rate = rate(m["big_returns"], m["agent_calls"])
-    big_returns = m["agent_calls"] >= 5 and m["big_returns"] >= 3 and return_rate >= 20
-    heavy_overlap = m["shared_reads"] >= 10 and overlap >= 30
-    if big_returns or heavy_overlap:
-        parts = []
-        if big_returns:
-            parts.append(f"{m['big_returns']:,} of {m['agent_calls']:,} subagent results were "
-                         f"over {LARGE_RESULT // 1000}K characters.")
-        if heavy_overlap:
-            parts.append(f"{m['shared_reads']:,} subagent reads ({overlap:.0f}%) repeated "
-                         "another agent's read in the same session.")
-        add(max(return_rate / 20 if big_returns else 0,
-                overlap / 30 if heavy_overlap else 0),
-            "Tighten subagent tasks", " ".join(parts),
-            "Give each subagent a narrow job and ask for short findings, not raw output. "
-            "Some overlap between agents is normal.")
+    if m["shared_reads"] >= 10 and overlap >= 30:
+        found["Tighten subagent tasks"] = (
+            f"{m['shared_reads']:,} subagent reads ({overlap:.0f}%) repeated another agent's "
+            "read in the same session." + _worst(m, "shared_reads"),
+            "Give each subagent its own area and ask for short findings. Some overlap "
+            "between agents is normal.")
 
-    found.sort(key=lambda f: -f[0])  # stable: ties keep the order above
-    return [("strong" if score >= 2 else "moderate", *rest) for score, *rest in found[:3]]
+    share = rate(m["large_context"], m["main_requests"])
+    if m["large_context"] >= 10 and share >= 25:
+        found["Review context management"] = (
+            f"{m['large_context']:,} main-session requests ({share:.0f}%) carried over "
+            f"{LARGE_CONTEXT // 1000}K input tokens, across {m['large_context_sessions']} "
+            "session(s)." + _worst(m, "large_context"),
+            "When you switch to an unrelated task, start a fresh session. Long context is "
+            "fine when the task really needs it.")
+
+    return [(title, *found[title]) for title, (key, minimum) in RULES
+            if title in found and m[key] >= minimum][:3]
 
 
 # --- report ------------------------------------------------------------------
@@ -500,15 +521,15 @@ def report(data, period, notes=()):
             row("Recorded tool calls", f"{m['calls']:,}"),
             "", "RECORDED TOKEN ACTIVITY"]
     if m["requests"] > m["no_usage"]:
-        labels = ("Uncached input", "Cache creation input", "Cache read input",
+        labels = ("New input", "Input written to cache", "Input reused from cache",
                   "Output (may be undercounted)")
         out += [row(label, compact(n)) for label, n in zip(labels, m["tokens"])]
     else:
         out.append("No usage data recorded.")
     out += ["", "YOUR RECOMMENDATIONS"]
     findings = diagnose(m) if status in ("Sufficient", "Partial") else []
-    for number, (strength, title, evidence, advice) in enumerate(findings, 1):
-        out += [""] + wrap(f"{number}. {title} ({strength} signal)")
+    for number, (title, evidence, advice) in enumerate(findings, 1):
+        out += [""] + wrap(f"{number}. {title}")
         out += wrap("Evidence: " + evidence, "   ") + wrap("Try: " + advice, "   ")
     if not findings:
         if status == "Insufficient":
@@ -518,9 +539,12 @@ def report(data, period, notes=()):
             out += wrap("These files are in a format Gait does not recognise, so no "
                         "conclusions were drawn.")
         else:
-            out += wrap("No strong optimization opportunities were identified in the "
-                        "analyzed data.")
-    out += [""] + wrap("Not assessed: instruction-file and tool-definition overhead.")
+            out += wrap("Nothing crossed a threshold in the checks that had enough data.")
+    missing = not_judged(m) if status in ("Sufficient", "Partial") else []
+    if missing:
+        out += [""] + wrap("Not enough data to check: " + ", ".join(missing) + ".")
+    out += [""] + wrap("Not assessed: instruction files, tool definitions, results from "
+                       "background subagents.")
     return "\n".join(out + footer())
 
 
@@ -535,23 +559,24 @@ def comparison(before, after, label_before, label_after, notes=()):
     for warning in [*notes, *(f"Before: {w}" for w in warn_a), *(f"After: {w}" for w in warn_b)]:
         out += wrap(warning, "  ")
     usable = all(s in ("Sufficient", "Partial") for s in (status_a, status_b))
-    if a["requests"] and b["requests"] and max(a["requests"], b["requests"]) > 2 * min(
-            a["requests"], b["requests"]):
-        out += wrap("Activity differs by more than 2x between the periods, so the "
-                    "workloads may not be comparable.", "  ")
+    uneven = any(max(a[k], b[k]) > 2 * min(a[k], b[k])
+                 for k in ("requests", "reads", "responses") if a[k] and b[k])
+    if uneven:
+        out += wrap("The amount of activity differs by more than 2x between the periods, so "
+                    "the workloads may not be comparable.", "  ")
 
     def cell(m, part, whole, minimum):
         if m[whole] < minimum:
             return "n/a"
-        return f"{rate(m[part], m[whole]):.1f}"
+        return f"{rate(m[part], m[whole]):.1f} ({m[part]:,}/{m[whole]:,})"
 
-    def line(label, x, y):
-        return f"{label:<{width() - 18}}{x:>9}{y:>9}"
+    def pair(label, x, y):
+        return [label, *wrap(f"before {x}, after {y}", "    ")]
 
-    out += ["", line("", "Before", "After")]
+    out += [""]
     for label, key in (("Sessions", "sessions"), ("Model requests", "requests"),
-                       ("Tool calls", "calls"), ("Reads and searches", "reads")):
-        out.append(line(label, f"{a[key]:,}", f"{b[key]:,}"))
+                       ("Tool calls", "calls")):
+        out += pair(label, f"{a[key]:,}", f"{b[key]:,}")
     if usable:
         out.append("")
         for label, part, whole, minimum in (
@@ -559,15 +584,21 @@ def comparison(before, after, label_before, label_after, notes=()):
                 ("Failed calls per 100 responses", "failed", "responses", 30),
                 ("Unchanged retries per 100", "retries", "responses", 30),
                 ("Large responses per 100", "big", "responses", 30),
-                ("Requests over 150K context %", "large_context", "main_requests", MIN_REQUESTS),
-                ("Large subagent results %", "big_returns", "agent_calls", 5),
+                ("Requests over 300K context %", "large_context", "main_requests", 50),
                 ("Subagent share of requests %", "sub_requests", "requests", MIN_REQUESTS)):
-            out += wrap(label) if len(label) > width() - 19 else []
-            out.append(line("" if len(label) > width() - 19 else label,
-                            cell(a, part, whole, minimum), cell(b, part, whole, minimum)))
-        out.append(line("Median input context",
-                        compact(a["median_context"]) if a["main_requests"] else "n/a",
-                        compact(b["median_context"]) if b["main_requests"] else "n/a"))
+            out += pair(label, cell(a, part, whole, minimum), cell(b, part, whole, minimum))
+        out += pair("Median input context",
+                    compact(a["median_context"]) if a["main_requests"] else "n/a",
+                    compact(b["median_context"]) if b["main_requests"] else "n/a")
+        out += ["", "YOUR RECOMMENDATIONS, BEFORE AND AFTER"]
+        flagged = [{f[0] for f in diagnose(m)} for m in (a, b)]
+        changed = [title for title, _ in RULES if title in flagged[0] | flagged[1]]
+        for title in changed:
+            after_text = ("flagged" if title in flagged[1]
+                          else "not enough data" if title in not_judged(b) else "not flagged")
+            out += pair(title, "flagged" if title in flagged[0] else "not flagged", after_text)
+        if not changed:
+            out.append("Nothing was flagged in either period.")
         out += [""] + wrap("These are observed changes, not proof of cause. Easier or harder "
                            "work moves these numbers too, and they do not translate into a "
                            "set amount of subscription usage saved.")
@@ -610,7 +641,9 @@ def demo_sources(end):
 
 class QuietParser(argparse.ArgumentParser):
     def error(self, message):  # argparse would echo raw arguments, which may hold paths
-        self.fail("invalid arguments")
+        option = message.split(":")[0]
+        known = option.startswith("argument --") and option[9:] in self._option_string_actions
+        self.fail(f"invalid value for {option[9:]}" if known else "invalid arguments")
 
     def fail(self, fixed_reason):
         self.print_usage(sys.stderr)
@@ -667,6 +700,8 @@ def arguments(argv):
             parser.fail("--periods cannot be combined with --days, --until or --compare")
         if args.periods[0][1] > args.periods[1][0]:
             parser.fail("periods must be given earlier first and must not overlap")
+    if args.demo and (args.days is not None or args.until or args.periods):
+        parser.fail("--demo uses its own dates; only --compare can be added")
     args.days = args.days or 7
     return args
 
@@ -712,12 +747,19 @@ def run(argv=None):
 
 
 def main(argv=None):
+    if sys.version_info < (3, 11):
+        print("gait: Python 3.11 or newer is required.", file=sys.stderr)
+        return 2
     try:
         return run(argv)
     except KeyboardInterrupt:
         return 130
-    except Exception:  # a traceback could print paths or transcript text
-        print("gait: unexpected error. No details are shown, to keep your data private.",
+    except Exception as error:  # a traceback or message could print paths or transcript text
+        frame = error.__traceback__
+        while frame.tb_next:
+            frame = frame.tb_next
+        print(f"gait: unexpected error ({type(error).__name__} at line {frame.tb_lineno}). "
+              "Other details are hidden to keep your data private.",
               file=sys.stderr)
         return 3
 
