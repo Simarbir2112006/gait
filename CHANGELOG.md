@@ -8,7 +8,7 @@ a recommendation is decided are noted as such.
 - New: `--codex` checks OpenAI Codex sessions with the same five rules. Tested on
   made-up sessions, and run on one real history. Compressed sessions need Python 3.14 or newer.
 - New: an optional Docker image that runs with networking off.
-- Quick start is now one command, or one file.
+- Quick start is now one file: download it and run it.
 - Claude Code numbers and rules have not changed.
 
 ## 1.1.1 (2026-12-30)

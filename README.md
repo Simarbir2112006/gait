@@ -34,13 +34,7 @@ happened, how often, which session was worst, and what to try instead.
 
 ## Quick start
 
-**With [uv](https://docs.astral.sh/uv/)**, there is nothing to install:
-
-```bash
-uvx --from git+https://github.com/Simarbir2112006/gait gait-checkup --demo
-```
-
-**Without uv**, download the one file. You need [Python 3.11+](https://www.python.org/downloads/).
+Download the one file, then run it. You need [Python 3.11+](https://www.python.org/downloads/).
 
 ```bash
 curl -O https://raw.githubusercontent.com/Simarbir2112006/gait/main/gait.py
@@ -54,7 +48,13 @@ In Windows PowerShell, type `curl.exe` instead of `curl`. On macOS and Linux, Py
 days.
 
 <details>
-<summary><b>Install it as a command, or clone it</b></summary>
+<summary><b>Other ways: uv, pipx or git</b></summary>
+
+With [uv](https://docs.astral.sh/uv/), in one command:
+
+```bash
+uvx --from git+https://github.com/Simarbir2112006/gait gait-checkup --demo
+```
 
 ```bash
 pipx install git+https://github.com/Simarbir2112006/gait
@@ -89,11 +89,12 @@ python gait.py --demo
 Add `--codex`. Everything else works the same, including `--compare`.
 
 ```bash
-uvx --python 3.14 --from git+https://github.com/Simarbir2112006/gait gait-checkup --codex
+python gait.py --codex
 ```
 
 Codex can compress older sessions, and Python can only open those from version 3.14. On an older
-Python, Gait still runs and tells you how many sessions it skipped.
+Python, Gait still runs and tells you how many sessions it skipped. To include them, install a
+newer [Python](https://www.python.org/downloads/).
 
 **Codex support is new.** It follows Codex's public source code and is tested on made-up sessions.
 It has also run on one real history, where two of the five checks had too little data. If a report
