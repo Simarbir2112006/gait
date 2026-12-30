@@ -232,9 +232,9 @@ class Files(unittest.TestCase):
         with mock.patch.object(gait, "zstd", None):
             code, out = self.run_gait()
         self.assertEqual(code, 0)
-        self.assertIn("Python 3.14", out)
+        self.assertIn("backports.zstd", out)
 
-    @unittest.skipUnless(gait.zstd, "needs Python 3.14")
+    @unittest.skipUnless(gait.zstd, "needs Python 3.14 or backports.zstd")
     def test_compressed_sessions(self):
         packed = gait.zstd.compress(self.rollout().encode())
         self.write("rollout-a.jsonl.zst", packed)

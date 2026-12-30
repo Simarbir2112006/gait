@@ -14,6 +14,9 @@
 If `--config-dir` or `CLAUDE_CONFIG_DIR` points at a network share, the operating system
 reads it over the network. Gait itself opens no connections.
 
+If you install the optional `backports.zstd` package, Gait uses it to unpack compressed Codex
+sessions on Python 3.11 to 3.13. It is outside code that then sees those files.
+
 Limits of the evidence: tests show the absence of these behaviours on the inputs tried, not for
 all inputs. The audit hook sees Python-level events. Counts and session times reveal
 how much and when you work, so share the report only if you are happy with that. Python itself may write

@@ -5,7 +5,8 @@ python -m unittest discover -s tests
 ```
 
 All fixtures are fabricated in `tests/synth.py` and `tests/test_codex.py`; no real transcripts are used by tests. CI runs
-on Windows, Ubuntu and macOS with Python 3.11 and 3.14.
+on Windows, Ubuntu and macOS with Python 3.11 and 3.14, and again on 3.11
+with the optional `backports.zstd` package.
 
 Manual check on real history (2026-12-30, Windows): this showed newer record types that the
 parser now recognises.

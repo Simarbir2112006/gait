@@ -3,6 +3,11 @@
 This project uses [semantic versioning](https://semver.org/). Changes to report layout or to how
 a recommendation is decided are noted as such.
 
+## 1.2.1 (2026-12-30)
+
+- Compressed Codex sessions can now be read on Python 3.11 to 3.13 if you install the optional
+  `backports.zstd` package. Gait still needs no packages to run.
+
 ## 1.2.0 (2026-12-30)
 
 - New: `--codex` checks OpenAI Codex sessions with the same five rules. Tested on

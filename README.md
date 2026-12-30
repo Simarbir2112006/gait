@@ -94,9 +94,16 @@ Add `--codex`. Everything else works the same, including `--compare`.
 python gait.py --codex
 ```
 
-Codex can compress older sessions, and Python can only open those from version 3.14. On an older
-Python, Gait still runs and tells you how many sessions it skipped. To include them, install a
-newer [Python](https://www.python.org/downloads/).
+Codex compresses older sessions, and Python can only open those by itself from version 3.14. On
+Python 3.11 to 3.13, Gait still runs and tells you how many it skipped. To include them, install one
+optional package:
+
+```bash
+pip install backports.zstd
+```
+
+It is [a separate open-source project](https://github.com/rogdham/backports.zstd), not part of
+Gait, and it will unpack your session files on your computer. Gait never needs it otherwise.
 
 **Codex support is new.** It follows Codex's public source code and is tested on made-up sessions.
 It has also run on one real history. If a report looks wrong, [tell me](https://github.com/Simarbir2112006/gait/issues/new/choose).

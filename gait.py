@@ -25,9 +25,12 @@ from datetime import date, datetime, time, timedelta, timezone
 try:
     from compression import zstd  # Python 3.14+; Codex compresses older sessions
 except ImportError:
-    zstd = None
+    try:
+        from backports import zstd  # the same module for older Pythons, only if installed
+    except ImportError:
+        zstd = None
 
-__version__ = "1.2.0"
+__version__ = "1.2.1"
 
 # Thresholds are starting hypotheses, not validated facts. See docs/DIAGNOSTIC_METHODOLOGY.md.
 LARGE_CONTEXT = 300_000      # input tokens per request; 1M-window models compact near 400K
@@ -608,8 +611,9 @@ def quality(m, stats):
                         (stats["oversized"], "oversized lines were skipped"),
                         (stats["unsupported"], "records had an unrecognised type"),
                         (stats["undated"], "records had no usable timestamp"),
-                        (stats["compressed"], "compressed sessions were skipped. Run Gait with "
-                                              "Python 3.14 or newer to include them"),
+                        (stats["compressed"], "compressed sessions were skipped. To include "
+                                              "them, use Python 3.14 or run: pip install "
+                                              "backports.zstd"),
                         (m["no_usage"], "requests had no usage data (not counted as zero)")):
         if count:
             warnings.append(f"{count:,} {text}.")
