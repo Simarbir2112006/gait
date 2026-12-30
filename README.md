@@ -34,21 +34,21 @@ happened, how often, which session was worst, and what to try instead.
 
 ## Quick start
 
-Download the one file, then run it. You need [Python 3.11+](https://www.python.org/downloads/).
+You need [Git](https://git-scm.com/downloads) and [Python 3.11+](https://www.python.org/downloads/).
 
 ```bash
-curl -O https://raw.githubusercontent.com/Simarbir2112006/gait/main/gait.py
+git clone https://github.com/Simarbir2112006/gait
+cd gait
 python gait.py --demo
 ```
 
-In Windows PowerShell, type `curl.exe` instead of `curl`. On macOS and Linux, Python is usually
-`python3`.
+On macOS and Linux, Python is usually `python3`. To update later, run `git pull` in the folder.
 
 `--demo` uses made-up data and reads none of your files. Leave it off to check your own last 7
 days.
 
 <details>
-<summary><b>Other ways: uv, pipx or git</b></summary>
+<summary><b>Other ways: uv, pipx or one file</b></summary>
 
 With [uv](https://docs.astral.sh/uv/), in one command:
 
@@ -61,11 +61,13 @@ pipx install git+https://github.com/Simarbir2112006/gait
 gait-checkup --compare
 ```
 
+Without Git, download the one file:
+
 ```bash
-git clone https://github.com/Simarbir2112006/gait
-cd gait
+curl -O https://raw.githubusercontent.com/Simarbir2112006/gait/main/gait.py
 python gait.py --demo
 ```
+In Windows PowerShell, type `curl.exe` instead of `curl`.
 
 </details>
 
