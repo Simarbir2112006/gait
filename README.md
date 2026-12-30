@@ -95,8 +95,9 @@ uvx --python 3.14 --from git+https://github.com/Simarbir2112006/gait gait-checku
 Codex can compress older sessions, and Python can only open those from version 3.14. On an older
 Python, Gait still runs and tells you how many sessions it skipped.
 
-**Codex support is new.** It follows Codex's public source code and is tested on made-up sessions
-only. If a report looks wrong, [tell me](https://github.com/Simarbir2112006/gait/issues/new/choose).
+**Codex support is new.** It follows Codex's public source code and is tested on made-up sessions.
+It has also run on one real history, where two of the five checks had too little data. If a report
+looks wrong, [tell me](https://github.com/Simarbir2112006/gait/issues/new/choose).
 
 ## Docker
 

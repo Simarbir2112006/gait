@@ -170,6 +170,10 @@ class Habits(unittest.TestCase):
     def test_step_without_a_command_summary(self):
         m = measured(Rollout().step("cat a", parsed_cmd=[]).step("make", parsed_cmd=[]))
         self.assertEqual((m["reads"], m["calls"]), (1, 2))
+        unknown = [{"type": "unknown", "cmd": "x"}]
+        m = measured(Rollout().step("Get-Content a", parsed_cmd=unknown)
+                     .step("make", parsed_cmd=unknown))
+        self.assertEqual((m["reads"], m["calls"]), (1, 2))
 
     def test_commands_typed_by_the_user_are_ignored(self):
         self.assertEqual(measured(Rollout().step("ls", source="user_shell"))["calls"], 0)

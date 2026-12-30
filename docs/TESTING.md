@@ -15,7 +15,8 @@ days. To repeat it, compare `gait.py --days N --until DATE` with `ccusage claude
 --until` over the same days.
 
 Codex (2026-12-30): token totals matched ccusage 20.1.4 exactly on 200 made-up requests. About
-14,900 randomly damaged made-up files caused no crash or leak. No real Codex history was used.
+14,900 randomly damaged made-up files caused no crash or leak. The owner also
+ran it on one real Codex history: it completed, with too little data for two of the five checks.
 
 Performance, synthetic data, measured 2026-12-30 on one Windows laptop (baseline memory 18 MB):
 

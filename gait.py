@@ -407,9 +407,8 @@ def _codex_item(item):
     if kind == "CommandExecution" and item.get("source") in (None, "agent",
                                                               "unified_exec_startup"):
         command, steps = _codex_command(item.get("command")), item.get("parsed_cmd")
-        looks = (all(_dict(step).get("type") in ("read", "list_files", "search")
-                     for step in steps)
-                 if isinstance(steps, list) and steps else _codex_looking(command))
+        looks = _codex_looking(command) or isinstance(steps, list) and steps and all(
+            _dict(step).get("type") in ("read", "list_files", "search") for step in steps)
         kind, code = "search" if looks else "shell", item.get("exit_code")
         identity = [command, _text(item.get("cwd"))]
         error = _failed(kind, code) if isinstance(code, int) else status == "failed"

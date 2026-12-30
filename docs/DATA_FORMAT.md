@@ -58,7 +58,8 @@ Tested variants: the synthetic records in `tests/`, and one real Windows history
 
 Checked 2026-12-30 against the public source of
 [openai/codex `rust-v0.180.0`](https://github.com/openai/codex/tree/rust-v0.180.0). The format is
-internal. Gait's reading is tested on made-up files, not yet on a real Codex history.
+internal. Gait's reading is tested on made-up files. It has also run on one
+real history, where too few reads were recognised to judge repeated investigation.
 
 - Location: `sessions/` and `archived_sessions/` under `CODEX_HOME`, default `~/.codex`. Files are
   `rollout-*.jsonl` or, once compressed, `rollout-*.jsonl.zst`. If both exist, the plain one is read.
