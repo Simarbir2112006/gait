@@ -99,8 +99,7 @@ Python, Gait still runs and tells you how many sessions it skipped. To include t
 newer [Python](https://www.python.org/downloads/).
 
 **Codex support is new.** It follows Codex's public source code and is tested on made-up sessions.
-It has also run on one real history, where two of the five checks had too little data. If a report
-looks wrong, [tell me](https://github.com/Simarbir2112006/gait/issues/new/choose).
+It has also run on one real history. If a report looks wrong, [tell me](https://github.com/Simarbir2112006/gait/issues/new/choose).
 
 ## Docker
 
