@@ -237,8 +237,13 @@ No. It reads the session files Claude Code and Codex save on your own computer, 
 <details>
 <summary><b>Will it save me money or usage?</b></summary>
 
-I don't know, so I don't claim it. It shows patterns that often cost usage. Recorded tokens are
-not the same as what counts against your plan.
+It should, if you follow the advice and it fits your work. Fewer repeated calls and smaller outputs
+mean fewer tokens. If you pay per token, that lowers your bill. On a fixed plan, your limits should
+last longer, but the price stays the same.
+
+How much depends on your habits, and I haven't measured it, so there's no percentage here. Run
+`--compare` after a week to see whether your own numbers moved.
+
 </details>
 
 <details>
@@ -291,6 +296,6 @@ python -m unittest discover -s tests
 
 [GitHub](https://github.com/Simarbir2112006) · [LinkedIn](https://www.linkedin.com/in/simarbir-singh-sandhu/)
 
-<sub>Built with Claude Code. <a href="LICENSE">MIT</a> licence. Not affiliated with or endorsed by Anthropic or OpenAI.</sub>
+<sub><a href="LICENSE">MIT</a> licence. Not affiliated with or endorsed by Anthropic or OpenAI.</sub>
 
 </div>
